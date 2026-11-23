@@ -8,8 +8,8 @@ namespace Usterki.Api.Queries;
 public static class TicketQueryExtensions
 {
     public static IQueryable<Ticket> ApplyFilters(
-        this IQueryable<Ticket> query,
-        TicketListQuery filters)
+    this IQueryable<Ticket> query,
+    TicketFilterQuery filters)
     {
         if (!string.IsNullOrEmpty(filters.Status))
         {

@@ -55,8 +55,8 @@ Zadania do realizacji:
 - [ ] Panel administracyjny w Blazor.
 - [x] Rozbudowane filtrowanie zgłoszeń.
 - [x] Powiadomienia push.
-- [ ] Eksport zgłoszeń do CSV i PDF.
-- [ ] Rozszerzenie testów bezpieczeństwa i testów klientów.
+- [x] Eksport zgłoszeń do CSV i PDF.
+- [x] Rozszerzenie testów bezpieczeństwa i testów klientów.
 - [ ] Dokumentacja wdrożenia.
 
 ## Technologie

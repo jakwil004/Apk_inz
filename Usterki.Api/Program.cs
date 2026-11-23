@@ -21,7 +21,7 @@ using FirebaseAdmin;
 using FirebaseAdmin.Messaging;
 using Google.Apis.Auth.OAuth2;
 using Usterki.Api.BackgroundServices;
-
+using Usterki.Api.Exports;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -331,6 +331,12 @@ builder.Services.AddRateLimiter(options =>
         limiter.PermitLimit = 2;
         limiter.QueueLimit = 0;
     });
+
+    options.AddConcurrencyLimiter("ticket-export", limiter =>
+    {
+        limiter.PermitLimit = 2;
+        limiter.QueueLimit = 0;
+    });
 });
 
 builder.Services.AddScoped<
@@ -373,6 +379,11 @@ builder.Services.AddSingleton<IPushSender, FirebasePushSender>();
 builder.Services.AddScoped<PushOutboxProcessor>();
 
 builder.Services.AddHostedService<PushWorker>();
+
+builder.Services.AddScoped<TicketExportReader>();
+
+QuestPDF.Settings.License =
+    QuestPDF.Infrastructure.LicenseType.Community;
 
 var app = builder.Build();
 

@@ -32,6 +32,7 @@ public class AppDbContext : IdentityUserContext<ApplicationUser, Guid>
     public DbSet<UserNotification> UserNotifications=> Set<UserNotification>();
     public DbSet<NotificationPushMessage> NotificationPushMessages=> Set<NotificationPushMessage>();
     public DbSet<PushDevice> PushDevices => Set<PushDevice>();
+    public DbSet<TicketExportAudit> TicketExportAudits => Set<TicketExportAudit>();
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -490,6 +491,35 @@ public class AppDbContext : IdentityUserContext<ApplicationUser, Guid>
             entity.HasOne<UserSession>()
                 .WithMany()
                 .HasForeignKey(device => device.SessionId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<TicketExportAudit>(entity =>
+        {
+            entity.HasKey(audit => audit.Id);
+
+            entity.Property(audit => audit.Format)
+                .HasMaxLength(10)
+                .IsRequired();
+
+            entity.Property(audit => audit.FiltersJson)
+                .HasColumnType("text")
+                .IsRequired();
+
+            entity.HasIndex(audit => new
+            {
+                audit.OrganizationId,
+                audit.GeneratedAtUtc
+            });
+
+            entity.HasOne<Organization>()
+                .WithMany()
+                .HasForeignKey(audit => audit.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne<ApplicationUser>()
+                .WithMany()
+                .HasForeignKey(audit => audit.ExportedByUserId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
     }

@@ -21,7 +21,8 @@ using Usterki.Infrastructure.Notifications;
 using Usterki.Infrastructure.Persistence;
 using Usterki.IntegrationTests.Infrastructure;
 using Xunit;
-
+using UglyToad.PdfPig;
+using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 
 namespace Usterki.IntegrationTests;
 
@@ -1433,6 +1434,91 @@ public sealed class SecurityIntegrationTests : IDisposable
         Assert.False(string.IsNullOrWhiteSpace(problem.TraceId));
     }
     [Fact]
+    public async Task ExportCsv_FiltersTickets_AndDoesNotLeakOtherOrganization()
+    {
+        var first = await CreateTicketScenarioAsync();
+        var second = await CreateTicketScenarioAsync();
+
+        async Task<TicketResponse> CreateExportTicketAsync(
+            TestOwner resident,
+            Guid unitId,
+            string category)
+        {
+            UseToken(resident.Auth.AccessToken);
+
+            var response = await _client.PostAsJsonAsync(
+                $"/api/units/{unitId}/tickets",
+                new CreateTicketRequest
+                {
+                    Title = "Usterka do eksportu",
+                    Description = "Opis testowego zgłoszenia.",
+                    LocationDetails = "Łazienka",
+                    Category = category
+                });
+
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+            return await ReadAsync<TicketResponse>(response);
+        }
+
+        var included = await CreateExportTicketAsync(
+            first.Resident,
+            first.Unit.Id,
+            "Plumbing");
+
+        var excludedByCategory = await CreateExportTicketAsync(
+            first.Resident,
+            first.Unit.Id,
+            "Electrical");
+
+        var foreignTicket = await CreateExportTicketAsync(
+            second.Resident,
+            second.Unit.Id,
+            "Plumbing");
+
+        UseToken(first.Owner.Auth.AccessToken);
+
+        var response = await _client.GetAsync(
+            $"/api/organizations/{first.Owner.OrganizationId}" +
+            "/tickets/export/csv?Category=Plumbing");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        Assert.Equal(
+            "text/csv",
+            response.Content.Headers.ContentType?.MediaType);
+
+        var content = await response.Content.ReadAsByteArrayAsync();
+        var text = Encoding.UTF8.GetString(content);
+
+        Assert.Contains(included.Id.ToString(), text);
+        Assert.DoesNotContain(excludedByCategory.Id.ToString(), text);
+        Assert.DoesNotContain(foreignTicket.Id.ToString(), text);
+
+        using var scope = _factory.Services.CreateScope();
+
+        var db = scope.ServiceProvider
+            .GetRequiredService<AppDbContext>();
+
+        var audit = await db.TicketExportAudits
+            .AsNoTracking()
+            .SingleAsync(item =>
+                item.OrganizationId == first.Owner.OrganizationId);
+
+        Assert.Equal(first.Owner.UserId, audit.ExportedByUserId);
+        Assert.Equal("CSV", audit.Format);
+        Assert.Equal(1, audit.RowCount);
+
+        var forbiddenResponse = await _client.GetAsync(
+            $"/api/organizations/{second.Owner.OrganizationId}" +
+            "/tickets/export/csv");
+
+        Assert.Equal(
+            HttpStatusCode.Forbidden,
+            forbiddenResponse.StatusCode);
+    }
+
+    [Fact]
     public async Task Comment_CreatesNotification_ForOwnerButNotAuthor()
     {
         var scenario = await CreateTicketScenarioAsync();
@@ -1638,6 +1724,74 @@ public sealed class SecurityIntegrationTests : IDisposable
             HttpStatusCode.Unauthorized,
             firstSessionRefresh.StatusCode);
     }
+    [Fact]
+    public async Task ExportPdf_ReturnsOwnTickets_AndCreatesAudit()
+    {
+        var first = await CreateTicketScenarioAsync();
+        var second = await CreateTicketScenarioAsync();
+
+        var ownTicket = await CreateTicketForAsync(
+            first.Resident,
+            first.Unit.Id);
+
+        var foreignTicket = await CreateTicketForAsync(
+            second.Resident,
+            second.Unit.Id);
+
+        UseToken(first.Owner.Auth.AccessToken);
+
+        var url =
+            $"/api/organizations/{first.Owner.OrganizationId}" +
+            $"/tickets/export/pdf?UnitId={first.Unit.Id}";
+
+        var response = await _client.GetAsync(url);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        Assert.Equal(
+            "application/pdf",
+            response.Content.Headers.ContentType?.MediaType);
+
+        Assert.Equal(
+            "attachment",
+            response.Content.Headers.ContentDisposition?.DispositionType);
+
+        var content = await response.Content.ReadAsByteArrayAsync();
+
+        using var pdf = PdfDocument.Open(content);
+
+        var text = string.Join(
+            "\n",
+            pdf.GetPages().Select(
+                page => ContentOrderTextExtractor.GetText(page)));
+
+        Assert.Contains(ownTicket.Id.ToString("D"), text);
+        Assert.DoesNotContain(foreignTicket.Id.ToString("D"), text);
+
+        using var scope = _factory.Services.CreateScope();
+
+        var db = scope.ServiceProvider
+            .GetRequiredService<AppDbContext>();
+
+        var audit = await db.TicketExportAudits
+            .AsNoTracking()
+            .SingleAsync(item =>
+                item.OrganizationId == first.Owner.OrganizationId &&
+                item.Format == "PDF");
+
+        Assert.Equal(first.Owner.UserId, audit.ExportedByUserId);
+        Assert.Equal(1, audit.RowCount);
+        Assert.Contains(audit.Id.ToString("D"), text);
+
+        UseToken(second.Owner.Auth.AccessToken);
+
+        var forbiddenResponse = await _client.GetAsync(url);
+
+        Assert.Equal(
+            HttpStatusCode.Forbidden,
+            forbiddenResponse.StatusCode);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
