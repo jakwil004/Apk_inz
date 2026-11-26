@@ -33,6 +33,7 @@ public class AppDbContext : IdentityUserContext<ApplicationUser, Guid>
     public DbSet<NotificationPushMessage> NotificationPushMessages=> Set<NotificationPushMessage>();
     public DbSet<PushDevice> PushDevices => Set<PushDevice>();
     public DbSet<TicketExportAudit> TicketExportAudits => Set<TicketExportAudit>();
+    public DbSet<OrganizationAccessAudit> OrganizationAccessAudits => Set<OrganizationAccessAudit>();
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -520,6 +521,51 @@ public class AppDbContext : IdentityUserContext<ApplicationUser, Guid>
             entity.HasOne<ApplicationUser>()
                 .WithMany()
                 .HasForeignKey(audit => audit.ExportedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<OrganizationAccessAudit>(entity =>
+        {
+            entity.ToTable("OrganizationAccessAudits");
+
+            entity.HasKey(x => x.Id);
+
+            entity.Property(x => x.Role)
+                .HasConversion<string>()
+                .HasMaxLength(30)
+                .IsRequired();
+
+            entity.Property(x => x.Reason)
+                .HasMaxLength(1000)
+                .IsRequired();
+
+            entity.HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.ChangedAtUtc,
+                x.Id
+            });
+
+            entity.HasIndex(x => new
+            {
+                x.OrganizationId,
+                x.TargetUserId,
+                x.ChangedAtUtc
+            });
+
+            entity.HasOne<Organization>()
+                .WithMany()
+                .HasForeignKey(x => x.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne<ApplicationUser>()
+                .WithMany()
+                .HasForeignKey(x => x.TargetUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            entity.HasOne<ApplicationUser>()
+                .WithMany()
+                .HasForeignKey(x => x.ChangedByUserId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
     }

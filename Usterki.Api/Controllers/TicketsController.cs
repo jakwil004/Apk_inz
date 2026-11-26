@@ -2,22 +2,23 @@
 using System.Linq.Expressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Usterki.Api.Authorization;
 using Usterki.Api.Errors;
+using Usterki.Api.Models;
 using Usterki.Api.Queries;
 using Usterki.Contracts.Properties;
 using Usterki.Contracts.Tickets;
 using Usterki.Domain.Entities;
 using Usterki.Domain.Enums;
 using Usterki.Domain.Rules;
-using Usterki.Infrastructure.Persistence;
-using Microsoft.AspNetCore.RateLimiting;
-using Usterki.Api.Models;
-using Usterki.Infrastructure.Photos;
-using Usterki.Infrastructure.Storage;
-using Usterki.Infrastructure.Queries;
+using Usterki.Infrastructure.Access;
 using Usterki.Infrastructure.Notifications;
+using Usterki.Infrastructure.Persistence;
+using Usterki.Infrastructure.Photos;
+using Usterki.Infrastructure.Queries;
+using Usterki.Infrastructure.Storage;
 namespace Usterki.Api.Controllers;
 
 [ApiController]
@@ -858,11 +859,36 @@ public sealed class TicketsController : ControllerBase
                 detail: "Podaj identyfikator serwisanta albo null."));
         }
 
-        var ticket = await _db.Tickets.SingleOrDefaultAsync(
-            ticket =>
-                ticket.Id == ticketId &&
-                ticket.Unit.Building.OrganizationId == organizationId,
-            cancellationToken);
+        await using var transaction =
+            await OrganizationWriteLock.BeginAsync(
+                _db,
+                organizationId,
+                cancellationToken);
+
+        var canManage = await (
+            from membership in _db.OrganizationMemberships
+            join user in _db.Users
+                on membership.UserId equals user.Id
+            where membership.OrganizationId == organizationId
+                  && membership.UserId == userId
+                  && membership.IsActive
+                  && user.IsActive
+                  && (membership.Role == OrganizationRole.Owner ||
+                      membership.Role == OrganizationRole.Manager)
+            select membership.UserId
+        ).AnyAsync(cancellationToken);
+
+        if (!canManage)
+        {
+            return Forbid();
+        }
+
+        var ticket = await _db.Tickets
+            .SingleOrDefaultAsync(
+                item =>
+                    item.Id == ticketId &&
+                    item.Unit.Building.OrganizationId == organizationId,
+                cancellationToken);
 
         if (ticket is null)
         {
@@ -874,8 +900,25 @@ public sealed class TicketsController : ControllerBase
             return TicketVersionConflict();
         }
 
+        
+        if (ticket.AssignedTechnicianId == request.TechnicianId)
+        {
+            var unchanged = await _db.Tickets
+                .AsNoTracking()
+                .Where(item =>
+                    item.Id == ticketId &&
+                    item.Unit.Building.OrganizationId == organizationId)
+                .Select(ToResponse)
+                .SingleAsync(cancellationToken);
+
+            await transaction.CommitAsync(cancellationToken);
+
+            return Ok(unchanged);
+        }
+
         if (request.TechnicianId is Guid technicianId)
         {
+            
             if (ticket.Status is TicketStatus.Closed or TicketStatus.Rejected)
             {
                 return Conflict(ApiErrors.Create(
@@ -909,18 +952,6 @@ public sealed class TicketsController : ControllerBase
             }
         }
 
-        //jeżeli zgłoszenie już ma przypisanego serwisanta i jest to ten sam serwisant, to nie wykonujemy żadnych zmian
-        if (ticket.AssignedTechnicianId == request.TechnicianId)
-        {
-            var unchanged = await _db.Tickets
-                .AsNoTracking()
-                .Where(item => item.Id == ticketId)
-                .Select(ToResponse)
-                .SingleAsync(cancellationToken);
-
-            return Ok(unchanged);
-        }
-
         var previousTechnicianId = ticket.AssignedTechnicianId;
 
         ticket.AssignedTechnicianId = request.TechnicianId;
@@ -938,21 +969,33 @@ public sealed class TicketsController : ControllerBase
 
         try
         {
-            await notifications.StageAsync(ticket,userId,NotificationType.AssignmentChanged,cancellationToken);
+            await notifications.StageAsync(
+                ticket,
+                userId,
+                NotificationType.AssignmentChanged,
+                cancellationToken);
+
             await _db.SaveChangesAsync(cancellationToken);
+
+            
+            var response = await _db.Tickets
+                .AsNoTracking()
+                .Where(item =>
+                    item.Id == ticketId &&
+                    item.Unit.Building.OrganizationId == organizationId)
+                .Select(ToResponse)
+                .SingleAsync(cancellationToken);
+
+            await transaction.CommitAsync(cancellationToken);
+
+            return Ok(response);
         }
         catch (DbUpdateConcurrencyException)
         {
+            await transaction.RollbackAsync(CancellationToken.None);
+
             return TicketVersionConflict();
         }
-
-        var response = await _db.Tickets
-            .AsNoTracking()
-            .Where(item => item.Id == ticketId)
-            .Select(ToResponse)
-            .SingleAsync(cancellationToken);
-
-        return Ok(response);
     }
 
     private IQueryable<Ticket> VisibleTickets(Guid userId)

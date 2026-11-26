@@ -26,7 +26,7 @@ using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 
 namespace Usterki.IntegrationTests;
 
-public sealed class SecurityIntegrationTests : IDisposable
+public partial class SecurityIntegrationTests : IDisposable
 {
     private const string TestPassword = "TestoweHaslo123!";
 
