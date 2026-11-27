@@ -10,6 +10,124 @@ public sealed class LocalPhotoStorage : IPhotoStorage
 
     private readonly string _rootPath;
 
+    public IEnumerable<StoredPhotoFile> EnumerateFilesOlderThan(
+    DateTime cutoffUtc)
+    {
+        if (cutoffUtc.Kind != DateTimeKind.Utc)
+        {
+            throw new ArgumentException(
+                "Czas graniczny musi być podany w UTC.",
+                nameof(cutoffUtc));
+        }
+
+        var enumerationOptions = new EnumerationOptions
+        {
+            RecurseSubdirectories = false,
+            IgnoreInaccessible = false,
+            ReturnSpecialDirectories = false,
+            AttributesToSkip =
+                FileAttributes.ReparsePoint |
+                FileAttributes.Directory
+        };
+
+        foreach (var path in Directory.EnumerateFiles(
+            _rootPath,
+            "*",
+            enumerationOptions))
+        {
+            var extension = Path.GetExtension(path);
+
+            if (extension is not (".bin" or ".tmp"))
+            {
+                continue;
+            }
+
+            var name = Path.GetFileNameWithoutExtension(path);
+
+            if (!Guid.TryParseExact(name, "N", out var storageId) ||
+                storageId == Guid.Empty)
+            {
+                continue;
+            }
+
+            
+            var expectedName = $"{storageId:N}{extension}";
+
+            if (!string.Equals(
+                Path.GetFileName(path),
+                expectedName,
+                StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var info = new FileInfo(path);
+            info.Refresh();
+
+            if (!info.Exists ||
+                (info.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                continue;
+            }
+
+            if (info.LastWriteTimeUtc > cutoffUtc)
+            {
+                continue;
+            }
+
+            yield return new StoredPhotoFile(
+                storageId,
+                extension == ".tmp",
+                info.LastWriteTimeUtc,
+                info.Length);
+        }
+    }
+
+    public PhotoFileRemovalResult RemoveIfUnchanged(
+        StoredPhotoFile file,
+        DateTime cutoffUtc,
+        bool dryRun)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+
+        if (cutoffUtc.Kind != DateTimeKind.Utc)
+        {
+            throw new ArgumentException(
+                "Czas graniczny musi być podany w UTC.",
+                nameof(cutoffUtc));
+        }
+
+        
+        var path = Path.ChangeExtension(
+            GetFilePath(file.StorageId),
+            file.IsTemporary ? ".tmp" : ".bin");
+
+        var info = new FileInfo(path);
+        info.Refresh();
+
+        if (!info.Exists ||
+            (info.Attributes & FileAttributes.ReparsePoint) != 0)
+        {
+            return PhotoFileRemovalResult.Skipped;
+        }
+
+        
+        if (info.LastWriteTimeUtc > cutoffUtc ||
+            info.LastWriteTimeUtc != file.LastWriteTimeUtc ||
+            info.Length != file.Length)
+        {
+            return PhotoFileRemovalResult.Skipped;
+        }
+
+        if (dryRun)
+        {
+            return PhotoFileRemovalResult.WouldDelete;
+        }
+
+        File.Delete(path);
+
+        return PhotoFileRemovalResult.Deleted;
+    }
     public LocalPhotoStorage(string rootPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootPath);
@@ -81,9 +199,17 @@ public sealed class LocalPhotoStorage : IPhotoStorage
         }
         finally
         {
-            if (File.Exists(temporaryPath))
+            try
             {
                 File.Delete(temporaryPath);
+            }
+            catch (IOException)
+            {
+                //pozostały plik tymczasowy posprząta zadanie w tle
+            }
+            catch (UnauthorizedAccessException)
+            {
+                //sprzątanie zostanie ponowione przez zadanie w tle
             }
         }
     }

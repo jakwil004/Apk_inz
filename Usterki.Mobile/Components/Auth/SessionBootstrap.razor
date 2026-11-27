@@ -1,0 +1,73 @@
+﻿@inject AuthSession Session
+@inject NavigationManager Navigation
+
+@if (!_ready)
+{
+    <div class="container py-4">
+        @if (_error is null)
+        {
+            <p>Odtwarzanie sesji...</p>
+        }
+        else
+        {
+            <div class="alert alert-danger">@_error</div>
+
+            <button class="btn btn-primary me-2"
+                    @onclick="RestoreAsync">
+                Spróbuj ponownie
+            </button>
+
+            <button class="btn btn-outline-secondary"
+                    @onclick="GoToLoginAsync">
+                Przejdź do logowania
+            </button>
+        }
+    </div>
+}
+else
+{
+    @ChildContent
+}
+
+@code {
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    private bool _ready;
+    private string? _error;
+
+    protected override Task OnInitializedAsync()
+    {
+        return RestoreAsync();
+    }
+
+    private async Task RestoreAsync()
+    {
+        _error = null;
+
+        try
+        {
+            await Session.RestoreAsync();
+            _ready = true;
+        }
+        catch (Exception exception)
+        {
+            _error = UiErrors.Describe(exception);
+        }
+    }
+
+    private async Task GoToLoginAsync()
+    {
+        try
+        {
+            await Session.LogoutAsync();
+
+            _ready = true;
+            Navigation.NavigateTo("/login", replace: true);
+        }
+        catch (Exception exception)
+        {
+            _error = UiErrors.Describe(exception);
+        }
+    }
+}

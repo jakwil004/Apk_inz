@@ -1,5 +1,106 @@
 ﻿@page "/"
+@attribute [Authorize]
+@inject AuthSession Session
+@inject NavigationManager Navigation
 
-<h1>Hello, world!</h1>
+<h1>Moje konto</h1>
 
-Welcome to your new app.
+@if (_error is not null)
+{
+    <div class="alert alert-danger" role="alert">@_error</div>
+}
+
+@if (Session.User is { } user)
+{
+    <p class="mb-1">
+        <strong>@user.FirstName @user.LastName</strong>
+    </p>
+    <p class="text-muted">@user.Email</p>
+
+    <h2 class="h5 mt-4">Organizacje</h2>
+
+    @if (user.Organizations.Count == 0)
+    {
+        <p>Nie masz jeszcze przypisanej organizacji.</p>
+    }
+    else
+    {
+        <ul class="list-group mb-4">
+            @foreach (var organization in user.Organizations)
+            {
+                <li class="list-group-item">
+                    <strong>@organization.OrganizationName</strong>
+                    <div>@RoleName(organization.Role)</div>
+                </li>
+            }
+        </ul>
+    }
+
+    <button class="btn btn-primary me-2"
+            disabled="@_busy"
+            @onclick="RefreshAsync">
+        Odśwież profil
+    </button>
+
+    <button class="btn btn-outline-danger"
+            disabled="@_busy"
+            @onclick="LogoutAsync">
+        Wyloguj
+    </button>
+}
+
+@code {
+    private bool _busy;
+    private string? _error;
+
+    private async Task RefreshAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            await Session.RefreshProfileAsync();
+        }
+        catch (Exception exception)
+        {
+            _error = UiErrors.Describe(exception);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task LogoutAsync()
+    {
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            await Session.LogoutAsync();
+            Navigation.NavigateTo("/login", replace: true);
+        }
+        catch (Exception exception)
+        {
+            _error = UiErrors.Describe(exception);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string RoleName(string role)
+    {
+        return role switch
+        {
+            "Owner" => "Właściciel",
+            "Manager" => "Zarządca",
+            "Resident" => "Mieszkaniec",
+            "Technician" => "Serwisant",
+            _ => role
+        };
+    }
+}

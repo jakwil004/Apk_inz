@@ -1,5 +1,7 @@
 <Solution>
   <Project Path="Usterki.Api/Usterki.Api.csproj" />
+  <Project Path="Usterki.Client.Tests/Usterki.Client.Tests.csproj" Id="9217129d-0152-41f6-9997-24f40e16a1da" />
+  <Project Path="Usterki.Client/Usterki.Client.csproj" Id="1443bad1-5f6f-460c-bc2b-676628a75d17" />
   <Project Path="Usterki.Contracts/Usterki.Contracts.csproj" />
   <Project Path="Usterki.Domain/Usterki.Domain.csproj" />
   <Project Path="Usterki.Infrastructure/Usterki.Infrastructure.csproj" />

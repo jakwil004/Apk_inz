@@ -77,13 +77,13 @@ public sealed class TicketsController : ControllerBase
             return Unauthorized();
         }
 
-        var ticket = await VisibleTickets(userId)
-            .AsTracking()
-            .SingleOrDefaultAsync(
+        //kontorla dostępu do zgłoszenia
+        var canAccess = await VisibleTickets(userId)
+            .AnyAsync(
                 item => item.Id == ticketId,
                 cancellationToken);
 
-        if (ticket is null)
+        if (!canAccess)
         {
             return NotFound();
         }
@@ -96,19 +96,6 @@ public sealed class TicketsController : ControllerBase
                 StatusCodes.Status400BadRequest,
                 "invalid_photo_size",
                 "Zdjęcie musi mieć od 1 bajta do 10 MiB."));
-        }
-
-        var count = await _db.TicketPhotos.CountAsync(
-            photo => photo.TicketId == ticketId,
-            cancellationToken);
-
-        if (count >= 10)
-        {
-            return Conflict(ApiErrors.Create(
-                HttpContext,
-                StatusCodes.Status409Conflict,
-                "photo_limit_reached",
-                "Zgłoszenie może mieć maksymalnie 10 zdjęć."));
         }
 
         ProcessedPhoto processed;
@@ -136,6 +123,36 @@ public sealed class TicketsController : ControllerBase
                 exception.Message));
         }
 
+        //blokada na czas zapisu zdjęcia i powiązania z zgłoszeniem
+        await using var transaction =
+            await PhotoStorageGate.BeginUploadAsync(
+                _db,
+                cancellationToken);
+
+        var ticket = await VisibleTickets(userId)
+            .AsTracking()
+            .SingleOrDefaultAsync(
+                item => item.Id == ticketId,
+                cancellationToken);
+
+        if (ticket is null)
+        {
+            return NotFound();
+        }
+
+        var count = await _db.TicketPhotos.CountAsync(
+            photo => photo.TicketId == ticketId,
+            cancellationToken);
+
+        if (count >= 10)
+        {
+            return Conflict(ApiErrors.Create(
+                HttpContext,
+                StatusCodes.Status409Conflict,
+                "photo_limit_reached",
+                "Zgłoszenie może mieć maksymalnie 10 zdjęć."));
+        }
+
         var storageId = await storage.SaveAsync(
             processed.Content,
             cancellationToken);
@@ -154,16 +171,23 @@ public sealed class TicketsController : ControllerBase
 
         _db.TicketPhotos.Add(photo);
 
-        //zwiększamy wersję zgłoszenia, aby wykryć konflikt przy równoczesnym dodawaniu zdjęć
+        //cały czas ochrona przed mismatchem wersji
         ticket.Version++;
 
         try
         {
             await _db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
         {
-            await TryDeletePhotoFileAsync(storage, storageId, logger);
+            await transaction.RollbackAsync(CancellationToken.None);
+
+            
+            await TryDeletePhotoFileAsync(
+                storage,
+                storageId,
+                logger);
 
             return Conflict(ApiErrors.Create(
                 HttpContext,
@@ -171,9 +195,14 @@ public sealed class TicketsController : ControllerBase
                 "ticket_version_conflict",
                 "Zgłoszenie zostało zmienione. Ponów dodanie zdjęcia."));
         }
+        catch (OperationCanceledException)
+            when (cancellationToken.IsCancellationRequested)
+        {
+            //nie usuwamy zdjęcia, bo nie wiemy czy zapis się powiódł
+            throw;
+        }
         catch (Exception exception)
         {
-            
             logger.LogError(
                 exception,
                 "Nie udało się potwierdzić zapisu zdjęcia. " +
@@ -181,6 +210,7 @@ public sealed class TicketsController : ControllerBase
                 storageId,
                 ticketId);
 
+            //sprawdzenie stanu bazy
             throw;
         }
 
@@ -199,6 +229,7 @@ public sealed class TicketsController : ControllerBase
             new { ticketId, photoId = photo.Id },
             response);
     }
+
     [HttpGet("tickets/{ticketId:guid}/photos")]
     public async Task<IActionResult> GetPhotos(
     Guid ticketId,

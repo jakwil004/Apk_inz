@@ -343,7 +343,20 @@ builder.Services.AddScoped<
     IAuthorizationHandler,
     OrganizationRoleHandler>();
 
-builder.Services.AddSingleton<IPhotoStorage>(_ =>
+builder.Services.AddSingleton<IPhotoStorage>(services =>
+    services.GetRequiredService<LocalPhotoStorage>());
+
+builder.Services
+    .AddOptions<PhotoCleanupOptions>()
+    .BindConfiguration(PhotoCleanupOptions.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+
+builder.Services.AddScoped<PhotoCleanupService>();
+
+builder.Services.AddHostedService<PhotoCleanupWorker>();
+
+builder.Services.AddSingleton<LocalPhotoStorage>(_ =>
 {
     var configuredPath =
         builder.Configuration["PhotoStorage:RootPath"];

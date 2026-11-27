@@ -1,0 +1,92 @@
+﻿@page "/login"
+@inject AuthSession Session
+@inject NavigationManager Navigation
+
+<h1>Logowanie</h1>
+
+@if (Session.User is not null)
+{
+    <p>Jesteś zalogowany.</p>
+    <a class="btn btn-primary" href="/">Przejdź do konta</a>
+}
+else
+{
+    @if (!string.IsNullOrWhiteSpace(Session.Notice))
+    {
+        <div class="alert alert-info">@Session.Notice</div>
+    }
+
+    @if (_error is not null)
+    {
+        <div class="alert alert-danger" role="alert">@_error</div>
+    }
+
+    <EditForm Model="@_form"
+              OnValidSubmit="@LoginAsync"
+              FormName="login">
+        <DataAnnotationsValidator />
+        <ValidationSummary />
+
+        <div class="mb-3">
+            <label for="login-email" class="form-label">E-mail</label>
+            <InputText id="login-email"
+                       class="form-control"
+                       type="email"
+                       autocomplete="username"
+                       @bind-Value="_form.Email" />
+        </div>
+
+        <div class="mb-3">
+            <label for="login-password" class="form-label">Hasło</label>
+            <InputText id="login-password"
+                       class="form-control"
+                       type="password"
+                       autocomplete="current-password"
+                       @bind-Value="_form.Password" />
+        </div>
+
+        <button type="submit"
+                class="btn btn-primary"
+                disabled="@_busy">
+            @(_busy ? "Logowanie..." : "Zaloguj się")
+        </button>
+    </EditForm>
+}
+
+@code {
+    private readonly LoginRequest _form = new();
+
+    private bool _busy;
+    private string? _error;
+
+    private async Task LoginAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            await Session.LoginAsync(new LoginRequest
+            {
+                Email = _form.Email.Trim(),
+                Password = _form.Password
+            });
+
+            Navigation.NavigateTo("/", replace: true);
+        }
+        catch (Exception exception)
+        {
+            _error = UiErrors.Describe(exception);
+        }
+        finally
+        {
+            _form.Password = string.Empty;
+            _busy = false;
+        }
+    }
+}

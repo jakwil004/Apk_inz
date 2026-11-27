@@ -62,7 +62,8 @@ public sealed class TestApiFactory : WebApplicationFactory<Program>
                     ["Jwt:Audience"] = "Usterki.TestClient",
                     ["Jwt:SigningKey"] = _signingKey,
                     ["Jwt:AccessTokenMinutes"] = "15",
-                    ["Jwt:RefreshTokenDays"] = "30"
+                    ["Jwt:RefreshTokenDays"] = "30",
+                    ["PhotoCleanup:Enabled"] = "false"
                 });
         });
 
