@@ -1,0 +1,154 @@
+﻿@page "/tickets/{TicketId:guid}"
+@attribute [Authorize]
+@implements IDisposable
+@inject TicketsClient Tickets
+@inject NavigationManager Navigation
+
+<PageTitle>Szczegóły zgłoszenia</PageTitle>
+
+<p><a href="/tickets">← Moje zgłoszenia</a></p>
+
+@if (_busy)
+{
+    <p role="status">Ładowanie zgłoszenia…</p>
+}
+else if (_error is not null)
+{
+    <h1>Szczegóły zgłoszenia</h1>
+    <div class="alert alert-danger" role="alert">@_error</div>
+
+    <button class="btn btn-outline-primary" @onclick="LoadAsync">
+        Spróbuj ponownie
+    </button>
+}
+else if (_ticket is not null)
+{
+    <h1 class="h3">@_ticket.Title</h1>
+
+    <dl>
+        <dt>Status</dt>
+        <dd>@TicketDisplay.Status(_ticket.Status)</dd>
+
+        <dt>Kategoria</dt>
+        <dd>@TicketDisplay.Category(_ticket.Category)</dd>
+
+        <dt>Lokal</dt>
+        <dd>@_ticket.UnitNumber</dd>
+
+        <dt>Data utworzenia</dt>
+        <dd>@TicketDisplay.LocalDate(_ticket.CreatedAtUtc)</dd>
+
+        <dt>Serwisant</dt>
+        <dd>
+            @(_ticket.AssignedTechnicianId.HasValue
+                ? "Przydzielony"
+                : "Nieprzydzielony")
+        </dd>
+    </dl>
+
+    <h2 class="h5">Miejsce usterki</h2>
+    <p style="white-space: pre-wrap; overflow-wrap: anywhere;">@_ticket.LocationDetails</p>
+
+    <h2 class="h5">Opis</h2>
+    <p style="white-space: pre-wrap; overflow-wrap: anywhere;">@_ticket.Description</p>
+
+    <button class="btn btn-outline-primary" @onclick="LoadAsync">
+        Odśwież
+    </button>
+
+    <TicketComments TicketId="@_ticket.Id"
+                    @key="(_ticket.Id, 1)" />
+
+    <TicketHistory TicketId="@_ticket.Id"
+                   @key="(_ticket.Id, 2)" />
+}
+
+@code {
+    [Parameter]
+    public Guid TicketId { get; set; }
+
+    private TicketResponse? _ticket;
+    private CancellationTokenSource? _currentRequest;
+    private bool _busy;
+    private bool _disposed;
+    private string? _error;
+
+    protected override Task OnParametersSetAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        if (_disposed)
+            return;
+
+        //sprawdzić czy trasa sie nie zmieniła
+        _currentRequest?.Cancel();
+
+        var request = new CancellationTokenSource();
+        _currentRequest = request;
+
+        _busy = true;
+        _error = null;
+        _ticket = null;
+
+        bool IsCurrent() =>
+            !_disposed &&
+            ReferenceEquals(_currentRequest, request);
+
+        try
+        {
+            if (TicketId == Guid.Empty)
+            {
+                _error = "Nieprawidłowy identyfikator zgłoszenia.";
+                return;
+            }
+
+            var ticket = await Tickets.GetByIdAsync(
+                TicketId,
+                request.Token);
+
+            if (IsCurrent())
+                _ticket = ticket;
+        }
+        catch (OperationCanceledException)
+            when (request.IsCancellationRequested)
+        {
+            
+        }
+        catch (SessionExpiredException)
+        {
+            if (IsCurrent())
+                Navigation.NavigateTo("/login", replace: true);
+        }
+        catch (ApiRequestException exception)
+            when (exception.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            if (IsCurrent())
+            {
+                _error =
+                    "Zgłoszenie nie istnieje lub nie masz do niego dostępu.";
+            }
+        }
+        catch (Exception exception)
+        {
+            if (IsCurrent())
+                _error = UiErrors.Describe(exception);
+        }
+        finally
+        {
+            if (IsCurrent())
+            {
+                _busy = false;
+                _currentRequest = null;
+            }
+
+            request.Dispose();
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _currentRequest?.Cancel();
+        _currentRequest = null;
+    }
+}

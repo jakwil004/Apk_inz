@@ -1,0 +1,177 @@
+﻿@typeparam TItem
+@implements IDisposable
+@inject NavigationManager Navigation
+
+<div class="mb-3">
+    <button type="button"
+            class="btn btn-outline-secondary"
+            disabled="@_busy"
+            @onclick="RefreshAsync">
+        @(_error is null ? "Odśwież" : "Spróbuj ponownie")
+    </button>
+</div>
+
+@if (_busy)
+{
+    <p role="status">Ładowanie…</p>
+}
+else if (_error is not null)
+{
+    <div class="alert alert-danger" role="alert">@_error</div>
+}
+else if (_data is not null)
+{
+    @if (_data.Items.Count == 0)
+    {
+        <p>@EmptyMessage</p>
+    }
+    else
+    {
+        @foreach (var item in _data.Items)
+        {
+            @ItemTemplate(item)
+        }
+    }
+
+    <nav aria-label="@NavigationLabel"
+         class="d-flex gap-2 align-items-center flex-wrap">
+        <button type="button"
+                class="btn btn-outline-primary"
+                disabled="@(_pageIndex <= 1)"
+                @onclick="PreviousAsync">
+            Poprzednia
+        </button>
+
+        <span>Strona @_pageIndex z @TotalPages</span>
+
+        <button type="button"
+                class="btn btn-outline-primary"
+                disabled="@(_pageIndex >= TotalPages)"
+                @onclick="NextAsync">
+            Następna
+        </button>
+    </nav>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public Func<int, CancellationToken, Task<PagedResponse<TItem>>>
+        LoadPage
+    { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public RenderFragment<TItem> ItemTemplate { get; set; } = default!;
+
+    [Parameter]
+    public string EmptyMessage { get; set; } = "Brak wpisów.";
+
+    [Parameter]
+    public string NavigationLabel { get; set; } = "Strony wpisów";
+
+    [Parameter]
+    public bool StartAtLastPage { get; set; }
+
+    private readonly CancellationTokenSource _lifetime = new();
+
+    private PagedResponse<TItem>? _data;
+    private int _pageIndex = 1;
+    private bool _busy;
+    private bool _disposed;
+    private bool _retryLast;
+    private string? _error;
+
+    private int TotalPages => _data is null
+        ? 1
+        : Math.Max(
+            1,
+            (int)Math.Ceiling(
+                _data.TotalCount / (double)_data.PageSize));
+
+    protected override Task OnInitializedAsync() =>
+        LoadAsync(1, StartAtLastPage);
+
+    private Task RefreshAsync() =>
+        LoadAsync(_pageIndex, _retryLast);
+
+    private Task PreviousAsync() =>
+        LoadAsync(Math.Max(1, _pageIndex - 1));
+
+    private Task NextAsync() =>
+        LoadAsync(Math.Min(TotalPages, _pageIndex + 1));
+
+    private async Task LoadAsync(
+        int page,
+        bool goToLastPage = false)
+    {
+        if (_busy || _disposed)
+            return;
+
+        _busy = true;
+        _error = null;
+        _data = null;
+        _pageIndex = page;
+        _retryLast = goToLastPage;
+
+        try
+        {
+            var result = await LoadPage(page, _lifetime.Token);
+
+            if (_disposed)
+                return;
+
+            var lastPage = Math.Max(
+                1,
+                (int)Math.Ceiling(
+                    result.TotalCount / (double)result.PageSize));
+
+            if ((goToLastPage && page != lastPage) ||
+                page > lastPage)
+            {
+                result = await LoadPage(
+                    lastPage,
+                    _lifetime.Token);
+            }
+
+            if (!_disposed)
+            {
+                _data = result;
+                _pageIndex = result.Page;
+            }
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+        }
+        catch (SessionExpiredException)
+        {
+            if (!_disposed)
+                Navigation.NavigateTo("/login", replace: true);
+        }
+        catch (ApiRequestException exception)
+            when (exception.StatusCode ==
+                System.Net.HttpStatusCode.NotFound)
+        {
+            if (!_disposed)
+            {
+                _error =
+                    "Zgłoszenie nie istnieje lub nie masz do niego dostępu.";
+            }
+        }
+        catch (Exception exception)
+        {
+            if (!_disposed)
+                _error = UiErrors.Describe(exception);
+        }
+        finally
+        {
+            if (!_disposed)
+                _busy = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

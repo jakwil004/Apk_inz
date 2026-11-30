@@ -2,6 +2,7 @@
 using Microsoft.Extensions.Logging;
 using Usterki.Client;
 using Usterki.Mobile.Services;
+using Usterki.Client.Tickets;
 
 namespace Usterki.Mobile
 {
@@ -33,6 +34,7 @@ namespace Usterki.Mobile
 
             builder.Services.AddSingleton<AuthSession>();
             builder.Services.AddSingleton<ApiClient>();
+            builder.Services.AddSingleton<TicketsClient>();
 
             builder.Services.AddAuthorizationCore();
             builder.Services.AddCascadingAuthenticationState();

@@ -1,0 +1,178 @@
+﻿@implements IDisposable
+@inject TicketsClient Tickets
+@inject NavigationManager Navigation
+
+<section class="mt-4">
+    <h2 class="h4">Komentarze</h2>
+
+    <PagedFeed TItem="TicketCommentResponse"
+               @key="_revision"
+               LoadPage="LoadCommentsAsync"
+               StartAtLastPage="true"
+               EmptyMessage="Nie dodano jeszcze komentarzy."
+               NavigationLabel="Strony komentarzy">
+        <ItemTemplate Context="comment">
+            <article class="card mb-3" @key="comment.Id">
+                <div class="card-body">
+                    <p class="mb-1">
+                        <strong>@comment.AuthorName</strong>
+                    </p>
+                    <p class="text-muted small mb-2">
+                        @TicketDisplay.LocalDate(comment.CreatedAtUtc)
+                    </p>
+                    <p class="mb-0"
+                       style="white-space: pre-wrap; overflow-wrap: anywhere;">@comment.Content</p>
+                </div>
+            </article>
+        </ItemTemplate>
+    </PagedFeed>
+
+    <h3 class="h5 mt-4">Dodaj komentarz</h3>
+
+    @if (_success is not null)
+    {
+        <div class="alert alert-success" role="status">@_success</div>
+    }
+
+    @if (_error is not null)
+    {
+        <div class="alert alert-danger" role="alert">@_error</div>
+    }
+
+    @if (_uncertain)
+    {
+        <div class="alert alert-warning" role="alert">
+            Nie udało się potwierdzić zapisu.
+            Komentarz mógł zostać dodany.
+            Sprawdź najnowsze wpisy przed ponownym wysłaniem.
+        </div>
+
+        <button type="button"
+                class="btn btn-outline-warning mb-3"
+                @onclick="AllowRetry">
+            Sprawdziłem komentarze — odblokuj wysyłanie
+        </button>
+    }
+
+    <EditForm Model="_form" OnValidSubmit="SubmitAsync">
+        <DataAnnotationsValidator />
+        <ValidationSummary />
+
+        <fieldset disabled="@(_sending || _uncertain)">
+            <label for="@($"comment-{TicketId:N}")"
+                   class="form-label">
+                Treść komentarza
+            </label>
+
+            <InputTextArea id="@($"comment-{TicketId:N}")"
+                           class="form-control"
+                           rows="4"
+                           maxlength="4000"
+                           @bind-Value="_form.Content" />
+
+            <p class="text-muted small mt-1">
+                Maksymalnie 4000 znaków.
+            </p>
+
+            <button type="submit" class="btn btn-primary">
+                @(_sending ? "Wysyłanie…" : "Dodaj komentarz")
+            </button>
+        </fieldset>
+    </EditForm>
+</section>
+
+@code {
+    [Parameter]
+    public Guid TicketId { get; set; }
+
+    private const int PageSize = 20;
+
+    private CreateTicketCommentRequest _form = new();
+    private readonly CancellationTokenSource _lifetime = new();
+
+    private int _revision;
+    private bool _sending;
+    private bool _uncertain;
+    private bool _disposed;
+
+    private string? _success;
+    private string? _error;
+
+    private Task<PagedResponse<TicketCommentResponse>> LoadCommentsAsync(
+        int page,
+        CancellationToken cancellationToken)
+    {
+        return Tickets.GetCommentsAsync(
+            TicketId,
+            page,
+            PageSize,
+            cancellationToken);
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (_sending || _uncertain || _disposed)
+            return;
+
+        _sending = true;
+        _success = null;
+        _error = null;
+
+        try
+        {
+            await Tickets.AddCommentAsync(
+                TicketId,
+                new CreateTicketCommentRequest
+                {
+                    Content = _form.Content
+                },
+                _lifetime.Token);
+
+            if (_disposed)
+                return;
+
+            _form = new CreateTicketCommentRequest();
+            _success = "Komentarz został dodany.";
+
+            //pobranie ostatniej aktualnej strony
+            _revision++;
+        }
+        catch (ApiWriteUncertainException)
+        {
+            if (!_disposed)
+            {
+                _uncertain = true;
+
+                
+                _revision++;
+            }
+        }
+        catch (SessionExpiredException)
+        {
+            if (!_disposed)
+                Navigation.NavigateTo("/login", replace: true);
+        }
+        catch (Exception exception)
+        {
+            if (!_disposed)
+                _error = UiErrors.Describe(exception);
+        }
+        finally
+        {
+            if (!_disposed)
+                _sending = false;
+        }
+    }
+
+    private void AllowRetry()
+    {
+        _uncertain = false;
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

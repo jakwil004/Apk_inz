@@ -1,0 +1,292 @@
+﻿@page "/tickets"
+@attribute [Authorize]
+@implements IDisposable
+@inject TicketsClient Tickets
+@inject NavigationManager Navigation
+
+<PageTitle>Moje zgłoszenia</PageTitle>
+
+<p><a href="/">← Strona główna</a></p>
+
+<h1>Moje zgłoszenia</h1>
+
+<EditForm Model="_form" OnValidSubmit="ApplyAsync">
+    <DataAnnotationsValidator />
+    <ValidationSummary />
+
+    <fieldset disabled="@_busy">
+        <div class="mb-3">
+            <label for="ticket-search" class="form-label">
+                Wyszukaj zgłoszenie
+            </label>
+            <InputText id="ticket-search"
+                       class="form-control"
+                       maxlength="150"
+                       @bind-Value="_form.Search" />
+        </div>
+
+        <div class="mb-3">
+            <label for="ticket-status" class="form-label">Status</label>
+            <InputSelect id="ticket-status"
+                         class="form-select"
+                         @bind-Value="_form.Status">
+                <option value="">Wszystkie statusy</option>
+                @foreach (var status in TicketDisplay.Statuses)
+                {
+                    <option value="@status.Key">@status.Value</option>
+                }
+            </InputSelect>
+        </div>
+
+        <div class="mb-3">
+            <label for="ticket-category" class="form-label">Kategoria</label>
+            <InputSelect id="ticket-category"
+                         class="form-select"
+                         @bind-Value="_form.Category">
+                <option value="">Wszystkie kategorie</option>
+                @foreach (var category in TicketDisplay.Categories)
+                {
+                    <option value="@category.Key">@category.Value</option>
+                }
+            </InputSelect>
+        </div>
+
+        <div class="mb-3">
+            <label for="ticket-sort" class="form-label">Sortowanie</label>
+            <InputSelect id="ticket-sort"
+                         class="form-select"
+                         @bind-Value="_form.Sort">
+                <option value="created_desc">Od najnowszych</option>
+                <option value="created_asc">Od najstarszych</option>
+                <option value="title_asc">Tytuł A–Z</option>
+                <option value="title_desc">Tytuł Z–A</option>
+            </InputSelect>
+        </div>
+
+        <div class="mb-3">
+            <label for="ticket-page-size" class="form-label">
+                Zgłoszeń na stronie
+            </label>
+            <InputSelect id="ticket-page-size"
+                         class="form-select"
+                         @bind-Value="_form.PageSize">
+                <option value="10">10</option>
+                <option value="20">20</option>
+                <option value="50">50</option>
+            </InputSelect>
+        </div>
+
+        <div class="d-flex gap-2 flex-wrap mb-3">
+            <button type="submit" class="btn btn-primary">
+                Zastosuj
+            </button>
+            <button type="button"
+                    class="btn btn-outline-secondary"
+                    @onclick="ResetAsync">
+                Wyczyść filtry
+            </button>
+        </div>
+    </fieldset>
+</EditForm>
+
+@if (_busy)
+{
+    <p role="status">Ładowanie zgłoszeń…</p>
+}
+else if (_error is not null)
+{
+    <div class="alert alert-danger" role="alert">@_error</div>
+    <button class="btn btn-outline-primary" @onclick="LoadAsync">
+        Spróbuj ponownie
+    </button>
+}
+else if (_page is not null)
+{
+    <div class="d-flex gap-2 align-items-center flex-wrap mb-3">
+        <span>Znaleziono: @_page.TotalCount</span>
+        <button class="btn btn-outline-secondary" @onclick="LoadAsync">
+            Odśwież
+        </button>
+    </div>
+
+    @if (_page.Items.Count == 0)
+    {
+        <p>Brak zgłoszeń spełniających wybrane kryteria.</p>
+    }
+    else
+    {
+        @foreach (var ticket in _page.Items)
+        {
+            <article class="card mb-3" @key="ticket.Id">
+                <div class="card-body">
+                    <h2 class="h5">
+                        <a href="@($"/tickets/{ticket.Id:D}")">
+                            @ticket.Title
+                        </a>
+                    </h2>
+
+                    <p class="mb-1">
+                        <strong>Status:</strong>
+                        @TicketDisplay.Status(ticket.Status)
+                    </p>
+                    <p class="mb-1">
+                        <strong>Kategoria:</strong>
+                        @TicketDisplay.Category(ticket.Category)
+                    </p>
+                    <p class="mb-1">
+                        <strong>Lokal:</strong> @ticket.UnitNumber
+                    </p>
+                    <p class="mb-0">
+                        @TicketDisplay.LocalDate(ticket.CreatedAtUtc)
+                    </p>
+                </div>
+            </article>
+        }
+    }
+
+    <nav aria-label="Strony zgłoszeń"
+         class="d-flex gap-2 align-items-center flex-wrap">
+        <button class="btn btn-outline-primary"
+                disabled="@(_applied.Page <= 1)"
+                @onclick="PreviousAsync">
+            Poprzednia
+        </button>
+
+        <span>Strona @_applied.Page z @TotalPages</span>
+
+        <button class="btn btn-outline-primary"
+                disabled="@(_applied.Page >= TotalPages)"
+                @onclick="NextAsync">
+            Następna
+        </button>
+    </nav>
+}
+
+@code {
+    private TicketListQuery _form = new() { PageSize = 10 };
+    private TicketListQuery _applied = new() { PageSize = 10 };
+
+    private PagedResponse<TicketResponse>? _page;
+    private readonly CancellationTokenSource _lifetime = new();
+
+    private bool _busy;
+    private bool _disposed;
+    private string? _error;
+
+    private int TotalPages => _page is null
+        ? 1
+        : Math.Max(1, (int)Math.Ceiling(
+            _page.TotalCount / (double)_page.PageSize));
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task ApplyAsync()
+    {
+        if (_busy || _disposed)
+            return;
+
+        //odzielenie od filtrów któe juz są
+        _applied = new TicketListQuery
+        {
+            Search = _form.Search?.Trim(),
+            Status = _form.Status,
+            Category = _form.Category,
+            Sort = _form.Sort,
+            PageSize = _form.PageSize,
+            Page = 1
+        };
+
+        await LoadAsync();
+    }
+
+    private async Task ResetAsync()
+    {
+        if (_busy || _disposed)
+            return;
+
+        _form = new TicketListQuery { PageSize = 10 };
+        await ApplyAsync();
+    }
+
+    private async Task PreviousAsync()
+    {
+        if (_busy || _applied.Page <= 1)
+            return;
+
+        _applied.Page--;
+        await LoadAsync();
+    }
+
+    private async Task NextAsync()
+    {
+        if (_busy || _applied.Page >= TotalPages)
+            return;
+
+        _applied.Page++;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        if (_busy || _disposed)
+            return;
+
+        _busy = true;
+        _error = null;
+        _page = null;
+
+        try
+        {
+            var result = await Tickets.GetMineAsync(
+                _applied,
+                _lifetime.Token);
+
+            if (_disposed)
+                return;
+
+            //dane się mogły zmienić
+            var lastPage = Math.Max(
+                1,
+                (int)Math.Ceiling(
+                    result.TotalCount / (double)result.PageSize));
+
+            if (_applied.Page > lastPage)
+            {
+                _applied.Page = lastPage;
+
+                result = await Tickets.GetMineAsync(
+                    _applied,
+                    _lifetime.Token);
+            }
+
+            if (!_disposed)
+                _page = result;
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+            //nie pokazuj ekranu błędu
+        }
+        catch (SessionExpiredException)
+        {
+            if (!_disposed)
+                Navigation.NavigateTo("/login", replace: true);
+        }
+        catch (Exception exception)
+        {
+            if (!_disposed)
+                _error = UiErrors.Describe(exception);
+        }
+        finally
+        {
+            if (!_disposed)
+                _busy = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

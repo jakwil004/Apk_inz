@@ -1,0 +1,63 @@
+﻿@inject TicketsClient Tickets
+
+<section class="mt-4">
+    <h2 class="h4">Historia statusów</h2>
+
+    <PagedFeed TItem="TicketStatusHistoryResponse"
+               LoadPage="LoadHistoryAsync"
+               EmptyMessage="Brak historii statusów."
+               NavigationLabel="Strony historii statusów">
+        <ItemTemplate Context="entry">
+            <article class="card mb-3" @key="entry.Id">
+                <div class="card-body">
+                    <p class="mb-1">
+                        <strong>
+                            @if (entry.FromStatus is null)
+                            {
+                                <span>Utworzenie zgłoszenia</span>
+                            }
+                            else
+                            {
+                                <span>
+                                    @TicketDisplay.Status(entry.FromStatus)
+                                    →
+                                    @TicketDisplay.Status(entry.ToStatus)
+                                </span>
+                            }
+                        </strong>
+                    </p>
+
+                    @if (entry.FromStatus is null)
+                    {
+                        <p class="mb-1">
+                            Status: @TicketDisplay.Status(entry.ToStatus)
+                        </p>
+                    }
+
+                    <p class="text-muted small mb-2">
+                        @TicketDisplay.LocalDate(entry.ChangedAtUtc)
+                    </p>
+
+                    <p class="mb-0"
+                       style="white-space: pre-wrap; overflow-wrap: anywhere;">@entry.Reason</p>
+                </div>
+            </article>
+        </ItemTemplate>
+    </PagedFeed>
+</section>
+
+@code {
+    [Parameter]
+    public Guid TicketId { get; set; }
+
+    private Task<PagedResponse<TicketStatusHistoryResponse>> LoadHistoryAsync(
+        int page,
+        CancellationToken cancellationToken)
+    {
+        return Tickets.GetStatusHistoryAsync(
+            TicketId,
+            page,
+            pageSize: 20,
+            cancellationToken: cancellationToken);
+    }
+}
