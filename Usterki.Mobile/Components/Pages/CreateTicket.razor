@@ -1,0 +1,465 @@
+﻿@page "/tickets/new"
+@attribute [Authorize]
+@implements IDisposable
+@inject TicketsClient Tickets
+@inject NavigationManager Navigation
+
+<h1>Nowe zgłoszenie</h1>
+
+@if (_error is not null)
+{
+    <div class="alert alert-danger" role="alert">
+        @_error
+    </div>
+}
+
+@if (_created is { } created)
+{
+    <div class="alert alert-success" role="status">
+        Zgłoszenie zostało zapisane.
+        Możesz teraz dodać zdjęcia lub zrobić to później.
+    </div>
+
+    <h2 class="h5">@created.Title</h2>
+
+    <TicketPhotos TicketId="@created.Id"
+                  @key="created.Id" />
+
+    <div class="mt-4">
+        <a href="@($"/tickets/{created.Id:D}")"
+           class="btn btn-primary">
+            Przejdź do zgłoszenia
+        </a>
+    </div>
+}
+else
+{
+    @if (_uncertain)
+    {
+        <div class="alert alert-warning" role="alert">
+            <p>
+                Nie udało się potwierdzić zapisu.
+                Zgłoszenie mogło zostać utworzone.
+                Sprawdź listę przed ponownym wysłaniem.
+            </p>
+
+            <a href="/tickets"
+               class="btn btn-outline-primary me-2 mb-2">
+                Sprawdź moje zgłoszenia
+            </a>
+
+            <button type="button"
+                    class="btn btn-outline-warning mb-2"
+                    disabled="@_saving"
+                    @onclick="AllowCreateRetry">
+                Sprawdziłem — odblokuj ponowną próbę
+            </button>
+        </div>
+    }
+
+    @if (_loading)
+    {
+        <p role="status">Pobieranie lokali i kategorii…</p>
+    }
+    else if (_selectedUnit is { } selectedUnit)
+    {
+        <div class="card mb-3">
+            <div class="card-body">
+                <strong>
+                    @selectedUnit.Street @selectedUnit.BuildingNumber,
+                    lokal @selectedUnit.Number
+                </strong>
+
+                <div>@selectedUnit.City</div>
+
+                <div class="text-muted">
+                    @selectedUnit.OrganizationName
+                </div>
+
+                <button type="button"
+                        class="btn btn-sm btn-outline-secondary mt-2"
+                        disabled="@(_saving || _uncertain)"
+                        @onclick="ChangeUnit">
+                    Zmień lokal
+                </button>
+            </div>
+        </div>
+
+        <EditForm Model="@_form"
+                  OnValidSubmit="CreateAsync"
+                  FormName="create-ticket">
+
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+
+            <fieldset disabled="@(_saving || _uncertain)">
+                <div class="mb-3">
+                    <label for="ticket-title" class="form-label">
+                        Tytuł
+                    </label>
+
+                    <InputText id="ticket-title"
+                               class="form-control"
+                               maxlength="150"
+                               @bind-Value="_form.Title" />
+                </div>
+
+                <div class="mb-3">
+                    <label for="ticket-category" class="form-label">
+                        Kategoria
+                    </label>
+
+                    <InputSelect id="ticket-category"
+                                 class="form-select"
+                                 @bind-Value="_form.Category">
+
+                        <option value="">Wybierz kategorię</option>
+
+                        @foreach (var category in _categories)
+                        {
+                            <option value="@category.Code">
+                                @category.Name
+                            </option>
+                        }
+                    </InputSelect>
+                </div>
+
+                <div class="mb-3">
+                    <label for="ticket-location" class="form-label">
+                        Dokładne miejsce usterki
+                    </label>
+
+                    <InputText id="ticket-location"
+                               class="form-control"
+                               maxlength="200"
+                               placeholder="Np. łazienka, pod umywalką"
+                               @bind-Value="_form.LocationDetails" />
+                </div>
+
+                <div class="mb-3">
+                    <label for="ticket-description" class="form-label">
+                        Opis
+                    </label>
+
+                    <InputTextArea id="ticket-description"
+                                   class="form-control"
+                                   rows="6"
+                                   maxlength="4000"
+                                   @bind-Value="_form.Description" />
+                </div>
+
+                <button type="submit" class="btn btn-primary">
+                    @(_saving
+                        ? "Zapisywanie…"
+                        : "Zapisz zgłoszenie i przejdź do zdjęć")
+                </button>
+            </fieldset>
+        </EditForm>
+    }
+    else
+    {
+        <h2 class="h5">Wybierz lokal</h2>
+
+        @if (_units is { } units)
+        {
+            @if (units.TotalCount == 0)
+            {
+                <p>
+                    Nie masz aktywnego przypisania do lokalu
+                    jako mieszkaniec. Skontaktuj się z zarządcą.
+                </p>
+            }
+            else
+            {
+                <ul class="list-group mb-3">
+                    @foreach (var unit in units.Items)
+                    {
+                        <li class="list-group-item" @key="unit.UnitId">
+                            <strong>
+                                @unit.Street @unit.BuildingNumber,
+                                lokal @unit.Number
+                            </strong>
+
+                            <div>
+                                @unit.City — @unit.BuildingName
+                            </div>
+
+                            <div class="text-muted">
+                                @unit.OrganizationName
+                            </div>
+
+                            <button type="button"
+                                    class="btn btn-sm btn-primary mt-2"
+                                    disabled="@(_saving || _uncertain)"
+                                    @onclick="() => SelectUnit(unit)">
+                                Wybierz ten lokal
+                            </button>
+                        </li>
+                    }
+                </ul>
+
+                <nav aria-label="Strony lokali">
+                    <button type="button"
+                            class="btn btn-outline-secondary me-2"
+                            disabled="@(units.Page <= 1 || _uncertain)"
+                            @onclick="() => LoadUnitsAsync(units.Page - 1)">
+                        Poprzednia
+                    </button>
+
+                    <span>
+                        Strona @units.Page z @LastUnitPage
+                    </span>
+
+                    <button type="button"
+                            class="btn btn-outline-secondary ms-2"
+                            disabled="@(units.Page >= LastUnitPage || _uncertain)"
+                            @onclick="() => LoadUnitsAsync(units.Page + 1)">
+                        Następna
+                    </button>
+                </nav>
+            }
+        }
+        else
+        {
+            <button type="button"
+                    class="btn btn-outline-primary"
+                    @onclick="() => LoadUnitsAsync(1)">
+                Pobierz lokale
+            </button>
+        }
+    }
+
+    <div class="mt-4">
+        <a href="/tickets">Wróć do moich zgłoszeń</a>
+    </div>
+}
+
+@code {
+    private const int UnitPageSize = 10;
+
+    private readonly CancellationTokenSource _lifetime = new();
+
+    private readonly CreateTicketRequest _form = new();
+
+    private PagedResponse<MyUnitResponse>? _units;
+    private MyUnitResponse? _selectedUnit;
+    private TicketResponse? _created;
+
+    private IReadOnlyList<TicketCategoryResponse> _categories =
+        Array.Empty<TicketCategoryResponse>();
+
+    private string? _error;
+
+    private bool _loading;
+    private bool _saving;
+    private bool _uncertain;
+    private bool _disposed;
+
+    private int LastUnitPage => _units is null
+        ? 1
+        : Math.Max(
+            1,
+            (int)Math.Ceiling(
+                _units.TotalCount / (double)_units.PageSize));
+
+    protected override Task OnInitializedAsync()
+    {
+        return LoadUnitsAsync(1);
+    }
+
+    private async Task LoadUnitsAsync(int page)
+    {
+        if (_loading || _saving || _disposed)
+        {
+            return;
+        }
+
+        _loading = true;
+        _error = null;
+        _units = null;
+
+        try
+        {
+            if (_categories.Count == 0)
+            {
+                var categories = await Tickets.GetCategoriesAsync(
+                    _lifetime.Token);
+
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _categories = categories;
+            }
+
+            var result = await Tickets.GetReportableUnitsAsync(
+                new PaginationQuery
+                {
+                    Page = page,
+                    PageSize = UnitPageSize
+                },
+                _lifetime.Token);
+
+            if (_disposed)
+            {
+                return;
+            }
+
+            var lastPage = Math.Max(
+                1,
+                (int)Math.Ceiling(
+                    result.TotalCount / (double)result.PageSize));
+
+            if (page > lastPage)
+            {
+                result = await Tickets.GetReportableUnitsAsync(
+                    new PaginationQuery
+                    {
+                        Page = lastPage,
+                        PageSize = UnitPageSize
+                    },
+                    _lifetime.Token);
+            }
+
+            if (!_disposed)
+            {
+                _units = result;
+            }
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+        }
+        catch (SessionExpiredException)
+        {
+            if (!_disposed)
+            {
+                Navigation.NavigateTo("/login", replace: true);
+            }
+        }
+        catch (Exception exception)
+        {
+            if (!_disposed)
+            {
+                _error = UiErrors.Describe(exception);
+            }
+        }
+        finally
+        {
+            if (!_disposed)
+            {
+                _loading = false;
+            }
+        }
+    }
+
+    private void SelectUnit(MyUnitResponse unit)
+    {
+        if (!_saving && !_uncertain)
+        {
+            _selectedUnit = unit;
+            _error = null;
+        }
+    }
+
+    private void ChangeUnit()
+    {
+        if (!_saving && !_uncertain)
+        {
+            _selectedUnit = null;
+            _error = null;
+        }
+    }
+
+    private async Task CreateAsync()
+    {
+        var selectedUnit = _selectedUnit;
+
+        if (_saving ||
+            _loading ||
+            _uncertain ||
+            _disposed ||
+            selectedUnit is null)
+        {
+            return;
+        }
+
+        _saving = true;
+        _error = null;
+
+        try
+        {
+            var created = await Tickets.CreateAsync(
+                selectedUnit.UnitId,
+                _form,
+                _lifetime.Token);
+
+            if (!_disposed)
+            {
+                _created = created;
+            }
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+        }
+        catch (ApiWriteUncertainException)
+        {
+            if (!_disposed)
+            {
+                _uncertain = true;
+            }
+        }
+        catch (SessionExpiredException)
+        {
+            if (!_disposed)
+            {
+                Navigation.NavigateTo("/login", replace: true);
+            }
+        }
+        catch (ApiRequestException exception) when (
+            exception.StatusCode ==
+                System.Net.HttpStatusCode.NotFound)
+        {
+            if (!_disposed)
+            {
+                _selectedUnit = null;
+                _units = null;
+
+                _error =
+                    "Wybrany lokal nie jest już dostępny. " +
+                    "Pobierz listę lokali ponownie.";
+            }
+        }
+        catch (Exception exception)
+        {
+            if (!_disposed)
+            {
+                _error = UiErrors.Describe(exception);
+            }
+        }
+        finally
+        {
+            if (!_disposed)
+            {
+                _saving = false;
+            }
+        }
+    }
+
+    private void AllowCreateRetry()
+    {
+        if (!_saving)
+        {
+            _uncertain = false;
+            _error = null;
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

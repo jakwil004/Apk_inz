@@ -1,0 +1,10 @@
+﻿@page "/assigned-tickets/{TicketId:guid}"
+@attribute [Authorize]
+
+<TechnicianTicketWork TicketId="@TicketId"
+                      @key="TicketId" />
+
+@code {
+    [Parameter]
+    public Guid TicketId { get; set; }
+}

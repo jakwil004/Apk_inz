@@ -3,6 +3,7 @@
 @implements IDisposable
 @inject TicketsClient Tickets
 @inject NavigationManager Navigation
+@inject AuthSession Session
 
 <PageTitle>Moje zgłoszenia</PageTitle>
 
@@ -10,6 +11,15 @@
 
 <h1>Moje zgłoszenia</h1>
 
+@if (Session.User?.Organizations.Any(
+    organization => organization.Role == "Resident") == true)
+{
+    <div class="mb-3">
+        <a href="/tickets/new" class="btn btn-primary">
+            Nowe zgłoszenie
+        </a>
+    </div>
+}
 <EditForm Model="_form" OnValidSubmit="ApplyAsync">
     <DataAnnotationsValidator />
     <ValidationSummary />

@@ -34,6 +34,8 @@ public sealed class MyUnitsController : ControllerBase
             return Unauthorized();
         }
 
+        Response.Headers["Cache-Control"] = "no-store";
+
         var query = _db.UnitResidents
             .AsNoTracking()
             .Where(assignment =>
@@ -49,9 +51,12 @@ public sealed class MyUnitsController : ControllerBase
         var totalCount = await query.CountAsync(cancellationToken);
 
         var items = await query
-            .OrderBy(assignment => assignment.Unit.Building.Name)
-            .ThenBy(assignment => assignment.Unit.Number)
-            .ThenBy(assignment => assignment.UnitId)
+            .OrderBy(assignment =>
+                assignment.Unit.Building.Name)
+            .ThenBy(assignment =>
+                assignment.Unit.Number)
+            .ThenBy(assignment =>
+                assignment.UnitId)
             .Skip((pagination.Page - 1) * pagination.PageSize)
             .Take(pagination.PageSize)
             .Select(assignment => new MyUnitResponse(

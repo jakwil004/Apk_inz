@@ -2,6 +2,8 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Usterki.Client.Photos;
+
 namespace Usterki.Client;
 
 public sealed class ApiClient
@@ -17,73 +19,189 @@ public sealed class ApiClient
         _session = session;
     }
 
-    public async Task<T> GetAsync<T>(
+    public Task<T> GetAsync<T>(
         string path,
         CancellationToken cancellationToken = default)
     {
-        var baseAddress = _http.BaseAddress
-            ?? throw new InvalidOperationException("Brak adresu API.");
+        return SendAsync<T>(
+            HttpMethod.Get,
+            path,
+            contentFactory: null,
+            readResponse: ReadJsonAsync<T>,
+            isWrite: false,
+            cancellationToken: cancellationToken);
+    }
 
-        var uri = new Uri(baseAddress, path);
+    public Task<TResponse> PostAsync<TRequest, TResponse>(
+        string path,
+        TRequest body,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(body);
 
-        //chronimy token przed wysłaniem do innego serwera
-        if (uri.Scheme != baseAddress.Scheme ||
-            !string.Equals(
-                uri.IdnHost,
-                baseAddress.IdnHost,
-                StringComparison.OrdinalIgnoreCase) ||
-            uri.Port != baseAddress.Port ||
-            !string.IsNullOrEmpty(uri.UserInfo))
+        return SendAsync<TResponse>(
+            HttpMethod.Post,
+            path,
+            contentFactory: () => JsonContent.Create(body),
+            readResponse: ReadJsonAsync<TResponse>,
+            isWrite: true,
+            cancellationToken: cancellationToken);
+    }
+
+    public Task<TResponse> UploadPhotoAsync<TResponse>(
+        string path,
+        PhotoContent photo,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(photo);
+
+        return SendAsync<TResponse>(
+            HttpMethod.Post,
+            path,
+            contentFactory: () =>
+            {
+                var form = new MultipartFormDataContent();
+
+                var file = new ReadOnlyMemoryContent(photo.Bytes);
+
+                file.Headers.ContentType =
+                    new MediaTypeHeaderValue(photo.ContentType);
+
+                form.Add(
+                    file,
+                    "File",
+                    photo.FileName);
+
+                return form;
+            },
+            readResponse: ReadJsonAsync<TResponse>,
+            isWrite: true,
+            cancellationToken: cancellationToken);
+    }
+
+    public Task<PhotoContent> DownloadPhotoAsync(
+        string path,
+        CancellationToken cancellationToken = default)
+    {
+        return SendAsync<PhotoContent>(
+            HttpMethod.Get,
+            path,
+            contentFactory: null,
+            readResponse: async (response, token) =>
+            {
+                if (response.Content.Headers.ContentLength
+                    is > PhotoContent.MaxSizeBytes)
+                {
+                    throw new InvalidDataException(
+                        "Zdjęcie przekracza limit 10 MiB.");
+                }
+
+                await using var stream =
+                    await response.Content.ReadAsStreamAsync(token);
+
+                return await PhotoContent.ReadAsync(
+                    stream,
+                    token);
+            },
+            isWrite: false,
+            cancellationToken: cancellationToken);
+    }
+
+    private async Task<T> SendAsync<T>(
+        HttpMethod method,
+        string path,
+        Func<HttpContent>? contentFactory,
+        Func<HttpResponseMessage, CancellationToken, Task<T>> readResponse,
+        bool isWrite,
+        CancellationToken cancellationToken)
+    {
+        //sprawdzenie adresu przed wysłąniem tokenu
+        var uri = ResolveApiUri(path);
+
+        var grant = await _session.GetAccessAsync(
+            cancellationToken);
+
+        void EnsureCurrentSession()
         {
-            throw new ArgumentException(
-                "Żądanie musi wskazywać skonfigurowane API.",
-                nameof(path));
+            if (!_session.IsCurrent(grant))
+            {
+                throw new SessionExpiredException();
+            }
         }
 
-        var grant = await _session.GetAccessAsync(cancellationToken);
+        EnsureCurrentSession();
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        using var request = new HttpRequestMessage(method, uri)
+        {
+            Content = contentFactory?.Invoke()
+        };
 
         request.Headers.Authorization =
-            new AuthenticationHeaderValue("Bearer", grant.Token);
+            new AuthenticationHeaderValue(
+                "Bearer",
+                grant.Token);
 
-        using var response = await _http.SendAsync(
-            request,
-            cancellationToken);
+        using var deadline =
+            CancellationTokenSource.CreateLinkedTokenSource(
+                cancellationToken);
 
-        if (!_session.IsCurrent(grant))
+        if (_http.Timeout != Timeout.InfiniteTimeSpan)
         {
-            throw new SessionExpiredException();
+            deadline.CancelAfter(_http.Timeout);
         }
 
-        if (response.StatusCode == HttpStatusCode.Unauthorized)
+        var token = deadline.Token;
+
+        token.ThrowIfCancellationRequested();
+
+        try
         {
-            await _session.RejectAsync(grant);
+            using var response = await _http.SendAsync(
+                request,
+                HttpCompletionOption.ResponseHeadersRead,
+                token);
+
+            EnsureCurrentSession();
+
+            if (response.StatusCode == HttpStatusCode.Unauthorized)
+            {
+                await _session.RejectAsync(grant);
+
+                throw new SessionExpiredException();
+            }
+
+            await ApiRequestException.EnsureSuccessAsync(
+                response,
+                token);
+
+            var result = await readResponse(
+                response,
+                token);
+
+            EnsureCurrentSession();
+
+            return result;
         }
-
-        await ApiRequestException.EnsureSuccessAsync(
-            response,
-            cancellationToken);
-
-        var result = await response.Content.ReadFromJsonAsync<T>(
-            cancellationToken: cancellationToken);
-
-        if (!_session.IsCurrent(grant))
+        catch (Exception exception) when (
+            isWrite &&
+            (
+                exception is HttpRequestException
+                    or IOException
+                    or OperationCanceledException
+                    or JsonException
+                ||
+                exception is ApiRequestException apiException &&
+                (int)apiException.StatusCode >= 500
+            ))
         {
-            throw new SessionExpiredException();
-        }
 
-        return result
-            ?? throw new InvalidDataException(
-                "API zwróciło pustą odpowiedź.");
+            throw new ApiWriteUncertainException(exception);
+        }
     }
-    public async Task<TResponse> PostAsync<TRequest, TResponse>(
-    string path,
-    TRequest body,
-    CancellationToken cancellationToken = default)
+
+    private Uri ResolveApiUri(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        ArgumentNullException.ThrowIfNull(body);
 
         var baseAddress = _http.BaseAddress
             ?? throw new InvalidOperationException(
@@ -91,7 +209,6 @@ public sealed class ApiClient
 
         var uri = new Uri(baseAddress, path);
 
-        //sprawdzenie adresu przed wysłąniem tokenu
         if (uri.Scheme != Uri.UriSchemeHttps ||
             uri.Scheme != baseAddress.Scheme ||
             !string.Equals(
@@ -102,67 +219,38 @@ public sealed class ApiClient
             !string.IsNullOrEmpty(uri.UserInfo))
         {
             throw new InvalidOperationException(
-                "Żądanie musi być skierowane do skonfigurowanego API.");
+                "Żądanie może być wysłane tylko " +
+                "do skonfigurowanego API.");
         }
 
-        var grant = await _session.GetAccessAsync(cancellationToken);
+        return uri;
+    }
 
-        if (!_session.IsCurrent(grant))
-        {
-            throw new SessionExpiredException();
-        }
+    private static async Task<T> ReadJsonAsync<T>(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        var result = await response.Content.ReadFromJsonAsync<T>(
+            cancellationToken: cancellationToken);
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, uri)
-        {
-            Content = JsonContent.Create(body)
-        };
-
-        request.Headers.Authorization =
-            new AuthenticationHeaderValue("Bearer", grant.Token);
-
-        try
-        {
-            
-            using var response = await _http.SendAsync(
-                request,
-                cancellationToken);
-
-            if (!_session.IsCurrent(grant))
-            {
-                throw new SessionExpiredException();
-            }
-
-            if (response.StatusCode == HttpStatusCode.Unauthorized)
-            {
-                await _session.RejectAsync(grant);
-                throw new SessionExpiredException();
-            }
-
-            await ApiRequestException.EnsureSuccessAsync(
-                response,
-                cancellationToken);
-
-            var result = await response.Content
-                .ReadFromJsonAsync<TResponse>(
-                    cancellationToken: cancellationToken);
-
-            if (!_session.IsCurrent(grant))
-            {
-                throw new SessionExpiredException();
-            }
-
-            return result ?? throw new InvalidDataException(
+        return result
+            ?? throw new InvalidDataException(
                 "API zwróciło pustą odpowiedź.");
-        }
-        catch (Exception exception) when (
-            exception is HttpRequestException or
-                OperationCanceledException or
-                JsonException or
-                InvalidDataException ||
-            exception is ApiRequestException apiException &&
-                (int)apiException.StatusCode >= 500)
-        {
-            throw new ApiWriteUncertainException(exception);
-        }
+    }
+
+    public Task<TResponse> PatchAsync<TRequest, TResponse>(
+    string path,
+    TRequest body,
+    CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+
+        return SendAsync<TResponse>(
+            HttpMethod.Patch,
+            path,
+            contentFactory: () => JsonContent.Create(body),
+            readResponse: ReadJsonAsync<TResponse>,
+            isWrite: true,
+            cancellationToken: cancellationToken);
     }
 }

@@ -1,0 +1,374 @@
+﻿@implements IDisposable
+@inject TechnicianTicketsClient Api
+@inject NavigationManager Navigation
+
+<div class="mb-3">
+    <a href="/assigned-tickets">
+        Wróć do przydzielonych zgłoszeń
+    </a>
+</div>
+
+@if (_error is not null)
+{
+    <div class="alert alert-danger" role="alert">
+        @_error
+    </div>
+}
+
+@if (_message is not null)
+{
+    <div class="alert alert-success" role="status">
+        @_message
+    </div>
+}
+
+<button type="button"
+        class="btn btn-outline-secondary mb-3"
+        disabled="@_busy"
+        @onclick="ReloadAsync">
+    Odśwież zgłoszenie
+</button>
+
+@if (_busy)
+{
+    <p role="status">Trwa wykonywanie operacji…</p>
+}
+
+@if (_requiresReload)
+{
+    <div class="alert alert-warning" role="alert">
+        Przed kolejną zmianą odśwież zgłoszenie
+        i sprawdź jego aktualny status.
+    </div>
+}
+
+@if (_details is { } details)
+{
+    <h1>@details.Ticket.Title</h1>
+
+    <p>
+        <strong>
+            @TicketDisplay.Status(details.Ticket.Status)
+        </strong>
+        · @TicketDisplay.Category(details.Ticket.Category)
+    </p>
+
+    <div class="card mb-3">
+        <div class="card-body">
+            <h2 class="h5">Miejsce usterki</h2>
+
+            <p class="mb-1">
+                <strong>@details.BuildingName</strong>
+            </p>
+
+            <p class="mb-1">
+                @details.Street @details.BuildingNumber,
+                lokal @details.Ticket.UnitNumber
+            </p>
+
+            <p class="mb-1">
+                @details.PostalCode @details.City
+            </p>
+
+            @if (details.Floor is int floor)
+            {
+                <p class="mb-1">Piętro: @floor</p>
+            }
+
+            <p class="mb-0 mt-2"
+               style="white-space: pre-wrap;">@details.Ticket.LocationDetails</p>
+        </div>
+    </div>
+
+    <section class="mb-4">
+        <h2 class="h5">Opis zgłoszenia</h2>
+
+        <p style="white-space: pre-wrap;">@details.Ticket.Description</p>
+    </section>
+
+    <section class="mb-4">
+        <h2 class="h5">Zmiana statusu</h2>
+
+        @if (details.AllowedStatuses.Count == 0)
+        {
+            <p class="text-muted">
+                W tym statusie nie ma dostępnych zmian dla serwisanta.
+                Zamknięcie, odrzucenie i ponowne otwarcie
+                zgłoszenia obsługuje właściciel lub zarządca.
+            </p>
+        }
+        else
+        {
+            <EditForm Model="@_form"
+                      OnValidSubmit="SaveStatusAsync"
+                      FormName="technician-ticket-status">
+
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+
+                <fieldset disabled="@(_busy || _requiresReload)">
+                    <div class="mb-3">
+                        <label for="work-status" class="form-label">
+                            Nowy status
+                        </label>
+
+                        <InputSelect id="work-status"
+                                     class="form-select"
+                                     @bind-Value="_form.Status">
+
+                            <option value="">Wybierz status</option>
+
+                            @foreach (var status in details.AllowedStatuses)
+                            {
+                                <option value="@status">
+                                    @TicketDisplay.Status(status)
+                                </option>
+                            }
+                        </InputSelect>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="work-reason" class="form-label">
+                            Informacja o wykonanych pracach
+                        </label>
+
+                        <InputTextArea id="work-reason"
+                                       class="form-control"
+                                       rows="4"
+                                       maxlength="1000"
+                                       @bind-Value="_form.Reason" />
+                    </div>
+
+                    <button type="submit" class="btn btn-primary">
+                        Zapisz zmianę statusu
+                    </button>
+                </fieldset>
+            </EditForm>
+        }
+    </section>
+
+    <TicketPhotos TicketId="@TicketId"
+                  OnPhotosChanged="ReloadAsync"
+                  @key="(TicketId, 1)" />
+
+    <TicketComments TicketId="@TicketId"
+                    @key="(TicketId, 2)" />
+
+    <TicketHistory TicketId="@TicketId"
+                   @key="(TicketId, 3, _historyRevision)" />
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public Guid TicketId { get; set; }
+
+    private readonly CancellationTokenSource _lifetime = new();
+
+    private TechnicianTicketDetailsResponse? _details;
+
+    private ChangeTicketStatusRequest _form = new();
+
+    private string? _error;
+    private string? _message;
+
+    private bool _busy;
+    private bool _requiresReload;
+    private bool _disposed;
+
+    private int _historyRevision;
+
+    protected override Task OnInitializedAsync()
+    {
+        return ReloadAsync();
+    }
+
+    private Task ReloadAsync()
+    {
+        return RunAsync(async () =>
+        {
+            var details = await Api.GetByIdAsync(
+                TicketId,
+                _lifetime.Token);
+
+            if (_disposed)
+            {
+                return;
+            }
+
+            ApplyDetails(details);
+
+            _requiresReload = false;
+            _historyRevision++;
+        });
+    }
+
+    private Task SaveStatusAsync()
+    {
+        var details = _details;
+
+        if (_busy ||
+            _requiresReload ||
+            _disposed ||
+            details is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (!details.AllowedStatuses.Contains(
+                _form.Status,
+                StringComparer.Ordinal))
+        {
+            _error =
+                "Wybrana zmiana statusu nie jest dostępna. " +
+                "Odśwież zgłoszenie.";
+
+            _requiresReload = true;
+
+            return Task.CompletedTask;
+        }
+
+        var request = new ChangeTicketStatusRequest
+        {
+            Status = _form.Status,
+            Reason = _form.Reason,
+            ExpectedVersion = details.Ticket.Version
+        };
+
+        return RunAsync(async () =>
+        {
+            var updated = await Api.ChangeStatusAsync(
+                TicketId,
+                request,
+                _lifetime.Token);
+
+            if (_disposed)
+            {
+                return;
+            }
+
+            ApplyDetails(updated);
+
+            _form.Reason = string.Empty;
+            _requiresReload = false;
+            _historyRevision++;
+
+            _message = "Status zgłoszenia został zmieniony.";
+        });
+    }
+
+    private void ApplyDetails(
+        TechnicianTicketDetailsResponse details)
+    {
+        _details = details;
+
+        _form.ExpectedVersion = details.Ticket.Version;
+
+        if (!details.AllowedStatuses.Contains(
+                _form.Status,
+                StringComparer.Ordinal))
+        {
+            _form.Status = string.Empty;
+        }
+    }
+
+    private async Task RunAsync(Func<Task> operation)
+    {
+        if (_busy || _disposed)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        _message = null;
+
+        try
+        {
+            await operation();
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+        }
+        catch (SessionExpiredException)
+        {
+            if (!_disposed)
+            {
+                Navigation.NavigateTo("/login", replace: true);
+            }
+        }
+        catch (ApiWriteUncertainException)
+        {
+            if (!_disposed)
+            {
+                _requiresReload = true;
+
+                _error =
+                    "Nie udało się potwierdzić zmiany statusu. " +
+                    "Operacja mogła zostać wykonana. " +
+                    "Odśwież zgłoszenie i sprawdź historię.";
+            }
+        }
+        catch (ApiRequestException exception) when (
+            exception.StatusCode ==
+                System.Net.HttpStatusCode.Conflict)
+        {
+            if (!_disposed)
+            {
+                _requiresReload = true;
+
+                _error =
+                    "Dane zgłoszenia zmieniły się w międzyczasie. " +
+                    "Odśwież je przed kolejną zmianą statusu.";
+            }
+        }
+        catch (ApiRequestException exception) when (
+            exception.Code == "ticket_status_change_not_allowed")
+        {
+            if (!_disposed)
+            {
+                _requiresReload = true;
+
+                _error =
+                    "Ta zmiana statusu nie jest już dostępna. " +
+                    "Odśwież zgłoszenie.";
+            }
+        }
+        catch (ApiRequestException exception) when (
+            exception.StatusCode is
+                System.Net.HttpStatusCode.NotFound or
+                System.Net.HttpStatusCode.Forbidden)
+        {
+            if (!_disposed)
+            {
+                _details = null;
+                _form = new ChangeTicketStatusRequest();
+
+                _error =
+                    "Zgłoszenie jest niedostępne " +
+                    "lub nie jest już Tobie przydzielone.";
+            }
+        }
+        catch (Exception exception)
+        {
+            if (!_disposed)
+            {
+                _error = UiErrors.Describe(exception);
+            }
+        }
+        finally
+        {
+            if (!_disposed)
+            {
+                _busy = false;
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+    }
+}

@@ -1791,6 +1791,177 @@ public partial class SecurityIntegrationTests : IDisposable
             HttpStatusCode.Forbidden,
             forbiddenResponse.StatusCode);
     }
+    [Fact]
+    public async Task TechnicianWork_ResidentCannotUseTechnicianOperations()
+    {
+        var scenario = await CreateTicketScenarioAsync();
+
+        UseToken(scenario.Resident.Auth.AccessToken);
+
+        using var createResponse = await _client.PostAsJsonAsync(
+            $"/api/units/{scenario.Unit.Id:D}/tickets",
+            new CreateTicketRequest
+            {
+                Title = "Test dostępu serwisanta",
+                Description = "Sprawdzenie ograniczeń operacji serwisanta.",
+                LocationDetails = "Łazienka",
+                Category = "Plumbing"
+            });
+
+        Assert.Equal(
+            HttpStatusCode.Created,
+            createResponse.StatusCode);
+
+        var ticket = await ReadAsync<TicketResponse>(
+            createResponse);
+
+        using var detailsResponse = await _client.GetAsync(
+            $"/api/technician/tickets/{ticket.Id:D}");
+
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            detailsResponse.StatusCode);
+
+        using var statusRequest = new HttpRequestMessage(
+            HttpMethod.Patch,
+            $"/api/technician/tickets/{ticket.Id:D}/status")
+        {
+            Content = JsonContent.Create(
+                new ChangeTicketStatusRequest
+                {
+                    Status = "InProgress",
+                    Reason = "Próba zmiany statusu przez mieszkańca.",
+                    ExpectedVersion = ticket.Version
+                })
+        };
+
+        using var statusResponse =
+            await _client.SendAsync(statusRequest);
+
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            statusResponse.StatusCode);
+
+        using var currentResponse = await _client.GetAsync(
+            $"/api/tickets/{ticket.Id:D}");
+
+        Assert.Equal(
+            HttpStatusCode.OK,
+            currentResponse.StatusCode);
+
+        var current = await ReadAsync<TicketResponse>(
+            currentResponse);
+
+        Assert.Equal("New", current.Status);
+        Assert.Equal(ticket.Version, current.Version);
+
+        using var historyResponse = await _client.GetAsync(
+            $"/api/tickets/{ticket.Id:D}/status-history");
+
+        Assert.Equal(
+            HttpStatusCode.OK,
+            historyResponse.StatusCode);
+
+        var history =
+            await ReadAsync<PagedResponse<TicketStatusHistoryResponse>>(
+                historyResponse);
+
+        Assert.Equal(1, history.TotalCount);
+        Assert.Single(history.Items);
+    }
+
+    [Fact]
+    public async Task GetResidentUnits_ReturnsOnlyOwnUnits()
+    {
+        var mine = await CreateTicketScenarioAsync();
+        var other = await CreateTicketScenarioAsync();
+
+        UseToken(mine.Resident.Auth.AccessToken);
+
+        var response = await _client.GetAsync(
+            "/api/me/units?Page=1&PageSize=20");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var page =
+            await ReadAsync<PagedResponse<MyUnitResponse>>(response);
+
+        Assert.Equal(1, page.TotalCount);
+
+        var unit = Assert.Single(page.Items);
+
+        Assert.Equal(mine.Unit.Id, unit.UnitId);
+        Assert.Equal(mine.Unit.Number, unit.Number);
+
+        Assert.DoesNotContain(
+            page.Items,
+            item => item.UnitId == other.Unit.Id);
+    }
+
+    [Fact]
+    public async Task GetResidentUnits_RejectsInvalidPagination()
+    {
+        var scenario = await CreateTicketScenarioAsync();
+
+        UseToken(scenario.Resident.Auth.AccessToken);
+
+        var response = await _client.GetAsync(
+            "/api/me/units?Page=0&PageSize=20");
+
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            response.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetResidentUnits_RequiresAuthentication()
+    {
+        _client.DefaultRequestHeaders.Authorization = null;
+
+        var response = await _client.GetAsync(
+            "/api/me/units");
+
+        Assert.Equal(
+            HttpStatusCode.Unauthorized,
+            response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("GET")]
+    [InlineData("PATCH")]
+    public async Task TechnicianWork_RequiresAuthentication(
+    string method)
+    {
+        _client.DefaultRequestHeaders.Authorization = null;
+
+        var ticketId = Guid.NewGuid();
+
+        var path = method == "PATCH"
+            ? $"/api/technician/tickets/{ticketId:D}/status"
+            : $"/api/technician/tickets/{ticketId:D}";
+
+        using var request = new HttpRequestMessage(
+            new HttpMethod(method),
+            path);
+
+        if (method == "PATCH")
+        {
+            request.Content = JsonContent.Create(
+                new ChangeTicketStatusRequest
+                {
+                    Status = "InProgress",
+                    Reason = "Rozpoczęcie pracy.",
+                    ExpectedVersion = 1
+                });
+        }
+
+        using var response = await _client.SendAsync(request);
+
+        Assert.Equal(
+            HttpStatusCode.Unauthorized,
+            response.StatusCode);
+    }
+
 
     [Theory]
     [InlineData(false)]

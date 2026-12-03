@@ -44,6 +44,10 @@ namespace Usterki.Mobile
             builder.Services.AddScoped<AuthenticationStateProvider>(services =>
                 services.GetRequiredService<MobileAuthenticationStateProvider>());
 
+            builder.Services.AddSingleton<NativePhotoService>();
+
+            builder.Services.AddSingleton<TechnicianTicketsClient>();
+
             return builder.Build();
         }
     }

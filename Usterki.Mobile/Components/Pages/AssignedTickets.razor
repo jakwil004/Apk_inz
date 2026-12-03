@@ -1,0 +1,231 @@
+﻿@page "/assigned-tickets"
+@attribute [Authorize]
+@inject TechnicianTicketsClient Api
+@inject AuthSession Session
+
+<h1>Przydzielone zgłoszenia</h1>
+
+<EditForm Model="@_form"
+          OnValidSubmit="ApplyFilters"
+          FormName="assigned-ticket-filters">
+
+    <DataAnnotationsValidator />
+    <ValidationSummary />
+
+    <div class="mb-3">
+        <label for="assigned-search" class="form-label">
+            Szukaj zgłoszenia
+        </label>
+
+        <InputText id="assigned-search"
+                   class="form-control"
+                   maxlength="150"
+                   @bind-Value="_form.Search" />
+    </div>
+
+    <div class="row">
+        <div class="col-md-6 mb-3">
+            <label for="assigned-status" class="form-label">
+                Status
+            </label>
+
+            <InputSelect id="assigned-status"
+                         class="form-select"
+                         @bind-Value="_form.Status">
+                <option value="">Wszystkie statusy</option>
+
+                @foreach (var status in StatusCodes)
+                {
+                    <option value="@status">
+                        @TicketDisplay.Status(status)
+                    </option>
+                }
+            </InputSelect>
+        </div>
+
+        <div class="col-md-6 mb-3">
+            <label for="assigned-category" class="form-label">
+                Kategoria
+            </label>
+
+            <InputSelect id="assigned-category"
+                         class="form-select"
+                         @bind-Value="_form.Category">
+                <option value="">Wszystkie kategorie</option>
+
+                @foreach (var category in CategoryCodes)
+                {
+                    <option value="@category">
+                        @TicketDisplay.Category(category)
+                    </option>
+                }
+            </InputSelect>
+        </div>
+    </div>
+
+    <div class="row">
+        <div class="col-md-6 mb-3">
+            <label for="assigned-sort" class="form-label">
+                Sortowanie
+            </label>
+
+            <InputSelect id="assigned-sort"
+                         class="form-select"
+                         @bind-Value="_form.Sort">
+                <option value="created_desc">Od najnowszych</option>
+                <option value="created_asc">Od najstarszych</option>
+                <option value="title_asc">Tytuł A–Z</option>
+                <option value="title_desc">Tytuł Z–A</option>
+            </InputSelect>
+        </div>
+
+        <div class="col-md-6 mb-3">
+            <label for="assigned-page-size" class="form-label">
+                Zgłoszenia na stronie
+            </label>
+
+            <InputSelect id="assigned-page-size"
+                         class="form-select"
+                         @bind-Value="_form.PageSize">
+                <option value="10">10</option>
+                <option value="20">20</option>
+                <option value="50">50</option>
+            </InputSelect>
+        </div>
+    </div>
+
+    <button type="submit" class="btn btn-primary me-2">
+        Zastosuj filtry
+    </button>
+
+    <button type="button"
+            class="btn btn-outline-secondary"
+            @onclick="ResetFilters">
+        Wyczyść filtry
+    </button>
+</EditForm>
+
+<div class="mt-4">
+    <PagedFeed TItem="TicketResponse"
+               LoadPage="LoadPageAsync"
+               EmptyMessage="Brak przydzielonych zgłoszeń dla wybranych filtrów."
+               NavigationLabel="Strony przydzielonych zgłoszeń"
+               @key="_revision">
+
+        <ItemTemplate Context="ticket">
+            <article class="card mb-3">
+                <div class="card-body">
+                    <h2 class="h5">
+                        <a href="@($"/assigned-tickets/{ticket.Id:D}")">
+                            @ticket.Title
+                        </a>
+                    </h2>
+
+                    <p class="mb-1">
+                        <strong>@TicketDisplay.Status(ticket.Status)</strong>
+                        · @TicketDisplay.Category(ticket.Category)
+                    </p>
+
+                    <p class="mb-1">
+                        @OrganizationName(ticket.OrganizationId)
+                        · lokal @ticket.UnitNumber
+                    </p>
+
+                    <p class="text-muted mb-3">
+                        @TicketDisplay.LocalDate(ticket.CreatedAtUtc)
+                    </p>
+
+                    <a href="@($"/assigned-tickets/{ticket.Id:D}")"
+                       class="btn btn-outline-primary">
+                        Obsłuż zgłoszenie
+                    </a>
+                </div>
+            </article>
+        </ItemTemplate>
+    </PagedFeed>
+</div>
+
+@code {
+    private static readonly string[] StatusCodes =
+    [
+        "New",
+        "InProgress",
+        "Resolved",
+        "Closed",
+        "Rejected"
+    ];
+
+    private static readonly string[] CategoryCodes =
+    [
+        "Plumbing",
+        "Electrical",
+        "Heating",
+        "Building",
+        "Other"
+    ];
+
+    private TicketListQuery _form = new()
+    {
+        PageSize = 10
+    };
+
+    private TicketListQuery _applied = new()
+    {
+        PageSize = 10
+    };
+
+    private int _revision;
+
+    private Task<PagedResponse<TicketResponse>> LoadPageAsync(
+        int page,
+        CancellationToken cancellationToken)
+    {
+        var query = new TicketListQuery
+        {
+            Page = page,
+            PageSize = _applied.PageSize,
+            Status = _applied.Status,
+            Category = _applied.Category,
+            Search = _applied.Search,
+            Sort = _applied.Sort
+        };
+
+        return Api.GetAssignedAsync(
+            query,
+            cancellationToken);
+    }
+
+    private void ApplyFilters()
+    {
+        _applied = new TicketListQuery
+        {
+            Page = 1,
+            PageSize = _form.PageSize,
+            Status = _form.Status,
+            Category = _form.Category,
+            Search = _form.Search,
+            Sort = _form.Sort
+        };
+
+        _revision++;
+    }
+
+    private void ResetFilters()
+    {
+        _form = new TicketListQuery
+        {
+            PageSize = 10
+        };
+
+        ApplyFilters();
+    }
+
+    private string OrganizationName(Guid organizationId)
+    {
+        return Session.User?.Organizations
+            .FirstOrDefault(organization =>
+                organization.OrganizationId == organizationId)
+            ?.OrganizationName
+            ?? "Organizacja";
+    }
+}

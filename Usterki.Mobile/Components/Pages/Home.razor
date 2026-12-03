@@ -19,6 +19,7 @@
 
     <h2 class="h5 mt-4">Organizacje</h2>
 
+
     @if (user.Organizations.Count == 0)
     {
         <p>Nie masz jeszcze przypisanej organizacji.</p>
@@ -35,6 +36,18 @@
             }
         </ul>
     }
+
+    @if (user.Organizations.Any(
+    organization => organization.Role == "Technician"))
+    {
+        <div class="my-3">
+            <a href="/assigned-tickets"
+               class="btn btn-primary">
+                Przydzielone zgłoszenia
+            </a>
+        </div>
+    }
+
     <div class="my-3">
         <a href="/tickets" class="btn btn-primary">
             Moje zgłoszenia

@@ -1,0 +1,456 @@
+﻿@implements IDisposable
+@inject TicketsClient Tickets
+@inject NativePhotoService PhotoPicker
+@inject NavigationManager Navigation
+
+<section class="mt-4">
+    <h2 class="h5">Zdjęcia</h2>
+
+    @if (_error is not null)
+    {
+        <div class="alert alert-danger" role="alert">
+            @_error
+        </div>
+    }
+
+    @if (_message is not null)
+    {
+        <div class="alert alert-success" role="status">
+            @_message
+        </div>
+    }
+
+    @if (_offerSettings)
+    {
+        <button type="button"
+                class="btn btn-outline-secondary mb-3"
+                disabled="@_busy"
+                @onclick="OpenSettingsAsync">
+            Otwórz ustawienia aplikacji
+        </button>
+    }
+
+    @if (_uncertain)
+    {
+        <div class="alert alert-warning" role="alert">
+            <p>
+                Nie wiadomo, czy ostatnie zdjęcie zostało zapisane.
+                Odśwież listę i obejrzyj zdjęcia przed ponowną próbą.
+            </p>
+
+            @if (_checkedAfterUncertain)
+            {
+                <button type="button"
+                        class="btn btn-outline-success me-2 mb-2"
+                        disabled="@_busy"
+                        @onclick="ConfirmAlreadyUploaded">
+                    Zdjęcie jest już na liście
+                </button>
+
+                <button type="button"
+                        class="btn btn-outline-warning mb-2"
+                        disabled="@_busy"
+                        @onclick="AllowRetry">
+                    Sprawdziłem — odblokuj ponowną próbę
+                </button>
+            }
+        </div>
+    }
+
+    <button type="button"
+            class="btn btn-outline-secondary mb-3"
+            disabled="@_busy"
+            @onclick="ReloadAsync">
+        Odśwież listę zdjęć
+    </button>
+
+    @if (_busy)
+    {
+        <p role="status">Trwa wykonywanie operacji…</p>
+    }
+
+    @if (_loaded)
+    {
+        <p class="text-muted">
+            Zdjęcia: @_photos.Count / 10
+        </p>
+
+        @if (_photos.Count == 0)
+        {
+            <p>Do zgłoszenia nie dodano jeszcze zdjęć.</p>
+        }
+        else
+        {
+            <ul class="list-group mb-3">
+                @foreach (var photo in _photos)
+                {
+                    <li class="list-group-item" @key="photo.Id">
+                        <div>
+                            @TicketDisplay.LocalDate(photo.CreatedAtUtc)
+                        </div>
+
+                        <button type="button"
+                                class="btn btn-sm btn-outline-primary mt-2"
+                                disabled="@_busy"
+                                @onclick="() => ShowStoredPhotoAsync(photo.Id)">
+                            Pokaż zdjęcie
+                        </button>
+                    </li>
+                }
+            </ul>
+        }
+
+        @if (_storedPreview is not null)
+        {
+            <div class="mb-3">
+                <img src="@_storedPreview"
+                     class="img-fluid rounded"
+                     style="max-height: 420px;"
+                     alt="Zdjęcie dołączone do zgłoszenia" />
+
+                <div>
+                    <button type="button"
+                            class="btn btn-sm btn-outline-secondary mt-2"
+                            disabled="@_busy"
+                            @onclick="CloseStoredPreview">
+                        Zamknij podgląd
+                    </button>
+                </div>
+            </div>
+        }
+
+        <div class="mb-3">
+            <button type="button"
+                    class="btn btn-outline-primary me-2 mb-2"
+                    disabled="@CannotSelect"
+                    @onclick="() => SelectAsync(true)">
+                Zrób zdjęcie
+            </button>
+
+            <button type="button"
+                    class="btn btn-outline-primary mb-2"
+                    disabled="@CannotSelect"
+                    @onclick="() => SelectAsync(false)">
+                Wybierz z galerii
+            </button>
+        </div>
+
+        <p class="text-muted">
+            Jedno zdjęcie naraz. JPEG lub PNG, maksymalnie 10 MiB.
+        </p>
+
+        @if (_selectedPreview is not null)
+        {
+            <div class="mb-3">
+                <img src="@_selectedPreview"
+                     class="img-fluid rounded"
+                     style="max-height: 320px;"
+                     alt="Podgląd zdjęcia przed wysłaniem" />
+            </div>
+
+            <button type="button"
+                    class="btn btn-primary me-2"
+                    disabled="@CannotSelect"
+                    @onclick="UploadAsync">
+                Wyślij zdjęcie
+            </button>
+
+            <button type="button"
+                    class="btn btn-outline-secondary"
+                    disabled="@(_busy || _uncertain)"
+                    @onclick="ClearSelection">
+                Usuń z wyboru
+            </button>
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public Guid TicketId { get; set; }
+
+    [Parameter]
+    public EventCallback OnPhotosChanged { get; set; }
+
+    private readonly CancellationTokenSource _lifetime = new();
+
+    private IReadOnlyList<TicketPhotoResponse> _photos =
+        Array.Empty<TicketPhotoResponse>();
+
+    private PhotoContent? _selected;
+
+    private string? _selectedPreview;
+    private string? _storedPreview;
+    private string? _error;
+    private string? _message;
+
+    private bool _busy;
+    private bool _loaded;
+    private bool _disposed;
+    private bool _offerSettings;
+    private bool _uncertain;
+    private bool _checkedAfterUncertain;
+
+    private bool CannotSelect =>
+        _busy ||
+        !_loaded ||
+        _uncertain ||
+        _photos.Count >= 10;
+
+    protected override Task OnInitializedAsync()
+    {
+        return ReloadAsync();
+    }
+
+    private Task ReloadAsync()
+    {
+        return RunAsync(async () =>
+        {
+            _loaded = false;
+            _photos = Array.Empty<TicketPhotoResponse>();
+            _storedPreview = null;
+
+            var photos = await Tickets.GetPhotosAsync(
+                TicketId,
+                _lifetime.Token);
+
+            if (_disposed)
+            {
+                return;
+            }
+
+            _photos = photos;
+            _loaded = true;
+
+            if (_uncertain)
+            {
+                _checkedAfterUncertain = true;
+            }
+        });
+    }
+
+    private Task SelectAsync(bool useCamera)
+    {
+        if (CannotSelect)
+        {
+            return Task.CompletedTask;
+        }
+
+        return RunAsync(async () =>
+        {
+            var photo = await PhotoPicker.SelectAsync(
+                useCamera,
+                _lifetime.Token);
+
+            if (_disposed || photo is null)
+            {
+                return;
+            }
+
+            _selected = photo;
+            _selectedPreview = photo.ToDataUrl();
+        });
+    }
+
+    private Task UploadAsync()
+    {
+        var selected = _selected;
+
+        if (CannotSelect || selected is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        return RunAsync(async () =>
+        {
+            var uploaded = await Tickets.UploadPhotoAsync(
+                TicketId,
+                selected,
+                _lifetime.Token);
+
+            if (_disposed)
+            {
+                return;
+            }
+
+            _photos = _photos
+                .Append(uploaded)
+                .OrderBy(photo => photo.CreatedAtUtc)
+                .ThenBy(photo => photo.Id)
+                .ToArray();
+
+            _selected = null;
+            _selectedPreview = null;
+
+            _message = "Zdjęcie zostało dodane.";
+
+            if (OnPhotosChanged.HasDelegate)
+            {
+                await OnPhotosChanged.InvokeAsync();
+            }
+        });
+    }
+
+    private Task ShowStoredPhotoAsync(Guid photoId)
+    {
+        return RunAsync(async () =>
+        {
+            _storedPreview = null;
+
+            var photo = await Tickets.DownloadPhotoAsync(
+                TicketId,
+                photoId,
+                _lifetime.Token);
+
+            if (!_disposed)
+            {
+                _storedPreview = photo.ToDataUrl();
+            }
+        });
+    }
+
+    private Task OpenSettingsAsync()
+    {
+        return RunAsync(() => PhotoPicker.OpenSettingsAsync());
+    }
+
+    private async Task RunAsync(Func<Task> operation)
+    {
+        if (_busy || _disposed)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        _message = null;
+        _offerSettings = false;
+
+        try
+        {
+            await operation();
+        }
+        catch (OperationCanceledException) when (_disposed)
+        {
+        }
+        catch (SessionExpiredException)
+        {
+            if (!_disposed)
+            {
+                Navigation.NavigateTo("/login", replace: true);
+            }
+        }
+        catch (ApiWriteUncertainException)
+        {
+            if (!_disposed)
+            {
+                _uncertain = true;
+                _checkedAfterUncertain = false;
+            }
+        }
+        catch (PhotoSelectionException exception)
+        {
+            if (!_disposed)
+            {
+                _error = exception.Message;
+                _offerSettings = exception.CanOpenSettings;
+            }
+        }
+        catch (InvalidDataException exception)
+        {
+            if (!_disposed)
+            {
+                _error = exception.Message;
+            }
+        }
+        catch (ApiRequestException exception) when (
+            exception.StatusCode is
+                System.Net.HttpStatusCode.NotFound or
+                System.Net.HttpStatusCode.Forbidden)
+        {
+            if (!_disposed)
+            {
+                _loaded = false;
+                _photos = Array.Empty<TicketPhotoResponse>();
+                _storedPreview = null;
+                _selected = null;
+                _selectedPreview = null;
+
+                _error =
+                    "Zdjęcie lub zgłoszenie jest niedostępne " +
+                    "albo nie masz już do niego dostępu.";
+            }
+        }
+        catch (Exception exception)
+        {
+            if (!_disposed)
+            {
+                _error = UiErrors.Describe(exception);
+            }
+        }
+        finally
+        {
+            if (!_disposed)
+            {
+                _busy = false;
+            }
+        }
+    }
+
+    private void ClearSelection()
+    {
+        if (_busy || _uncertain)
+        {
+            return;
+        }
+
+        _selected = null;
+        _selectedPreview = null;
+        _error = null;
+    }
+
+    private void CloseStoredPreview()
+    {
+        _storedPreview = null;
+    }
+
+    private void ConfirmAlreadyUploaded()
+    {
+        if (_busy || !_checkedAfterUncertain)
+        {
+            return;
+        }
+
+        _uncertain = false;
+        _checkedAfterUncertain = false;
+        _selected = null;
+        _selectedPreview = null;
+        _error = null;
+
+        _message = "Zakończono dodawanie zdjęcia.";
+    }
+
+    private void AllowRetry()
+    {
+        if (_busy || !_checkedAfterUncertain)
+        {
+            return;
+        }
+
+        _uncertain = false;
+        _checkedAfterUncertain = false;
+        _error = null;
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+
+        _selected = null;
+        _selectedPreview = null;
+        _storedPreview = null;
+    }
+}

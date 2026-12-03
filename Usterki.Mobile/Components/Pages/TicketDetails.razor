@@ -61,6 +61,10 @@ else if (_ticket is not null)
 
     <TicketHistory TicketId="@_ticket.Id"
                    @key="(_ticket.Id, 2)" />
+
+    <TicketPhotos TicketId="@_ticket.Id"
+                  @key="(_ticket.Id, 3)" />
+
 }
 
 @code {

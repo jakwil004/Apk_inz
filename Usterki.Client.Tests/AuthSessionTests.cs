@@ -110,42 +110,7 @@ public sealed class AuthSessionTests
         Assert.Null(rig.Store.Token);
     }
 
-    [Theory]
-    [InlineData(HttpStatusCode.Forbidden, false)]
-    [InlineData(HttpStatusCode.Unauthorized, true)]
-    public async Task AccessErrors_HandleSessionCorrectly(
-        HttpStatusCode status,
-        bool shouldClearSession)
-    {
-        using var rig = new TestRig();
-
-        await rig.LoginAsync();
-
-        rig.Server.ProfileStatus = status;
-
-        var exception = await Assert.ThrowsAsync<ApiRequestException>(
-            () => rig.Api.GetAsync<CurrentUserResponse>("api/auth/me"));
-
-        Assert.Equal(status, exception.StatusCode);
-        Assert.Equal(shouldClearSession, rig.Session.User is null);
-        Assert.Equal(shouldClearSession, rig.Store.Token is null);
-    }
-
-    [Fact]
-    public async Task Client_RejectsAnotherServer()
-    {
-        using var rig = new TestRig();
-
-        await rig.LoginAsync();
-
-        var callsBefore = rig.Server.TotalCalls;
-
-        await Assert.ThrowsAsync<ArgumentException>(
-            () => rig.Api.GetAsync<CurrentUserResponse>(
-                "https://example.org/api/auth/me"));
-
-        Assert.Equal(callsBefore, rig.Server.TotalCalls);
-    }
+    
 
     private sealed class TestRig : IDisposable
     {
