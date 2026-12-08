@@ -1,0 +1,11 @@
+﻿@inject NavigationManager Navigation
+
+<p>Przejście do logowania…</p>
+
+@code {
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender)
+            Navigation.NavigateTo("/login", replace: true);
+    }
+}

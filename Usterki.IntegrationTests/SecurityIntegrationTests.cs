@@ -8,9 +8,12 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using UglyToad.PdfPig;
+using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 using Usterki.Contracts.Auth;
 using Usterki.Contracts.Common;
 using Usterki.Contracts.Notifications;
+using Usterki.Contracts.Organizations;
 using Usterki.Contracts.Properties;
 using Usterki.Contracts.Residents;
 using Usterki.Contracts.Technicians;
@@ -21,8 +24,6 @@ using Usterki.Infrastructure.Notifications;
 using Usterki.Infrastructure.Persistence;
 using Usterki.IntegrationTests.Infrastructure;
 using Xunit;
-using UglyToad.PdfPig;
-using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 
 namespace Usterki.IntegrationTests;
 
@@ -2047,6 +2048,84 @@ public partial class SecurityIntegrationTests : IDisposable
             Assert.Single(sender.SentNotifications);
             Assert.Equal("AcceptedByFcm", saved.CompletionReason);
         }
+    }
+
+    [Fact]
+    public async Task CreateOwnedOrganization_RequiresAuthentication()
+    {
+        _client.DefaultRequestHeaders.Authorization = null;
+
+        var response = await _client.PostAsJsonAsync(
+            "/api/me/organizations",
+            new CreateOwnedOrganizationRequest { Name = "Organizacja bez logowania" });
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task CreateOwnedOrganization_AddsOwnerMembership_WithoutChangingOtherRoles()
+    {
+        var scenario = await CreateTicketScenarioAsync();
+        UseToken(scenario.Resident.Auth.AccessToken);
+
+        var beforeResponse = await _client.GetAsync("/api/auth/me");
+        Assert.Equal(HttpStatusCode.OK, beforeResponse.StatusCode);
+        var before = await ReadAsync<CurrentUserResponse>(beforeResponse);
+
+        var response = await _client.PostAsJsonAsync(
+            "/api/me/organizations",
+            new CreateOwnedOrganizationRequest { Name = "  Nowa własna organizacja  " });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = await ReadAsync<CreatedOrganizationResponse>(response);
+        Assert.NotEqual(Guid.Empty, created.OrganizationId);
+        Assert.Equal("Nowa własna organizacja", created.OrganizationName);
+
+        var afterResponse = await _client.GetAsync("/api/auth/me");
+        Assert.Equal(HttpStatusCode.OK, afterResponse.StatusCode);
+        var after = await ReadAsync<CurrentUserResponse>(afterResponse);
+        Assert.Equal(before.Id, after.Id);
+        Assert.Equal(before.Organizations.Count + 1, after.Organizations.Count);
+        Assert.Contains(after.Organizations, item =>
+            item.OrganizationId == created.OrganizationId && item.Role == "Owner");
+
+        foreach (var existing in before.Organizations)
+        {
+            Assert.Contains(after.Organizations, item =>
+                item.OrganizationId == existing.OrganizationId && item.Role == existing.Role);
+        }
+
+        var buildingsResponse = await _client.GetAsync(
+            $"/api/organizations/{created.OrganizationId:D}/buildings");
+        Assert.Equal(HttpStatusCode.OK, buildingsResponse.StatusCode);
+        var buildings = await ReadAsync<PagedResponse<BuildingResponse>>(buildingsResponse);
+        Assert.Empty(buildings.Items);
+        Assert.Equal(0, buildings.TotalCount);
+    }
+
+    [Fact]
+    public async Task CreateOwnedOrganization_DoesNotGrantAccessToAnotherUser()
+    {
+        var first = await CreateTicketScenarioAsync();
+        var other = await CreateTicketScenarioAsync();
+        UseToken(first.Resident.Auth.AccessToken);
+
+        var response = await _client.PostAsJsonAsync(
+            "/api/me/organizations",
+            new CreateOwnedOrganizationRequest { Name = "Prywatna organizacja" });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = await ReadAsync<CreatedOrganizationResponse>(response);
+
+        UseToken(other.Resident.Auth.AccessToken);
+        var forbidden = await _client.GetAsync(
+            $"/api/organizations/{created.OrganizationId:D}/buildings");
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+
+        var profileResponse = await _client.GetAsync("/api/auth/me");
+        Assert.Equal(HttpStatusCode.OK, profileResponse.StatusCode);
+        var profile = await ReadAsync<CurrentUserResponse>(profileResponse);
+        Assert.DoesNotContain(profile.Organizations,
+            item => item.OrganizationId == created.OrganizationId);
     }
 
     private async Task<TestOwner> RegisterAndLoginAsync()

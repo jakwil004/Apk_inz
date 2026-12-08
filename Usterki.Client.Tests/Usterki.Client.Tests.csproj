@@ -15,6 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Usterki.Admin\Usterki.Admin.csproj" />
     <ProjectReference Include="..\Usterki.Client\Usterki.Client.csproj" />
     <ProjectReference Include="..\Usterki.Contracts\Usterki.Contracts.csproj" />
   </ItemGroup>

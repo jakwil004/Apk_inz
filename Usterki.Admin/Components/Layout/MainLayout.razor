@@ -1,0 +1,54 @@
+﻿@inherits LayoutComponentBase
+@inject AuthSession Session
+@inject NavigationManager Navigation
+
+<header class="topbar">
+    <a class="brand" href="/">Usterki <small>Panel zarządzania</small></a>
+    <AuthorizeView>
+        <Authorized>
+            <div class="account">
+                <span>@Session.User?.FirstName @Session.User?.LastName</span>
+                <button type="button" class="secondary" disabled="@_loggingOut"
+                        @onclick="LogoutAsync">
+                    Wyloguj
+                </button>
+            </div>
+        </Authorized>
+        <NotAuthorized>
+            <a href="/login">Zaloguj się</a>
+        </NotAuthorized>
+    </AuthorizeView>
+</header>
+<main class="container">
+    <ErrorBoundary>
+        <ChildContent>@Body</ChildContent>
+        <ErrorContent>
+            <h1>Nie udało się wyświetlić strony</h1>
+            <p>Odśwież stronę i zaloguj się ponownie.</p>
+        </ErrorContent>
+    </ErrorBoundary>
+</main>
+<div id="blazor-error-ui">
+    Wystąpił błąd połączenia. <a href="">Odśwież stronę</a>.
+</div>
+
+@code {
+    private bool _loggingOut;
+
+    private async Task LogoutAsync()
+    {
+        if (_loggingOut)
+            return;
+
+        _loggingOut = true;
+        try
+        {
+            await Session.LogoutAsync();
+        }
+        finally
+        {
+            Navigation.NavigateTo("/login", replace: true);
+            _loggingOut = false;
+        }
+    }
+}

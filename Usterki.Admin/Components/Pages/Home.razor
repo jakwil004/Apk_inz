@@ -1,0 +1,97 @@
+﻿@page "/"
+@attribute [Authorize]
+@inherits AdminPageBase
+@inject AdminPropertiesClient Properties
+
+<PageTitle>Organizacje — Usterki</PageTitle>
+<div class="heading">
+    <h1>Moje organizacje</h1>
+    <button type="button" class="secondary" disabled="@Busy" @onclick="RefreshAsync">Odśwież</button>
+</div>
+<OperationMessages Error="@Error" Message="@Message" Uncertain="WriteUncertain"
+                   Checked="CheckedAfterUncertain" Busy="Busy" OnAllowWrite="AllowWriteAfterChecking" />
+@if (_created is not null)
+{
+    <div class="alert success">
+        Organizacja „@_created.OrganizationName” została utworzona.
+        @if (!_profileNeedsRefresh)
+        {
+            <a href="@($"/organizations/{_created.OrganizationId:D}")">Otwórz organizację</a>
+        }
+        else
+        {
+            <span>Odśwież profil przyciskiem „Odśwież”, aby ją otworzyć.</span>
+        }
+    </div>
+}
+@if (Session.User is { } user)
+{
+    var organizations = user.Organizations
+        .Where(item => item.Role is "Owner" or "Manager").ToArray();
+    @if (organizations.Length == 0)
+    {
+        <p>Nie masz jeszcze organizacji, którą możesz zarządzać. Możesz utworzyć własną.</p>
+    }
+    else
+    {
+        <div class="cards">
+            @foreach (var organization in organizations)
+            {
+                <article class="card">
+                    <h2><a href="@($"/organizations/{organization.OrganizationId:D}")">@organization.OrganizationName</a></h2>
+                    <p class="muted">@(organization.Role == "Owner" ? "Właściciel" : "Zarządca")</p>
+                    <a class="button" href="@($"/organizations/{organization.OrganizationId:D}")">Budynki i lokale</a>
+                </article>
+            }
+        </div>
+    }
+}
+
+<section class="card narrow">
+    <h2>Nowa organizacja</h2>
+    <p>Twoje konto otrzyma rolę właściciela w nowej organizacji.</p>
+    <EditForm Model="_form" OnValidSubmit="CreateAsync" FormName="admin-create-organization">
+        <DataAnnotationsValidator /><ValidationSummary />
+        <fieldset disabled="@(Busy || WriteUncertain || _profileNeedsRefresh)">
+            <label for="organization-name">Nazwa</label>
+            <InputText id="organization-name" maxlength="200" @bind-Value="_form.Name" />
+            <button type="submit">Utwórz organizację</button>
+        </fieldset>
+    </EditForm>
+</section>
+
+@code {
+    private CreateOwnedOrganizationRequest _form = new();
+    private CreatedOrganizationResponse? _created;
+    private bool _profileNeedsRefresh;
+
+    protected override Task OnInitializedAsync() => RefreshAsync();
+
+    private Task RefreshAsync() => RunAsync(async token =>
+    {
+        await Session.RefreshProfileAsync(token);
+        if (Disposed) return;
+        _profileNeedsRefresh = false;
+        MarkChecked();
+    });
+
+    private Task CreateAsync()
+    {
+        if (WriteUncertain || _profileNeedsRefresh)
+            return Task.CompletedTask;
+
+        return RunAsync(async token =>
+        {
+            var result = await Properties.CreateOrganizationAsync(_form, token);
+            if (Disposed) return;
+            _created = result;
+            _form = new();
+            _profileNeedsRefresh = true;
+            Message = "Utworzono organizację.";
+            await Session.RefreshProfileAsync(token);
+            if (Disposed) return;
+            _profileNeedsRefresh = false;
+            Navigation.NavigateTo($"/organizations/{result.OrganizationId:D}");
+        });
+    }
+}

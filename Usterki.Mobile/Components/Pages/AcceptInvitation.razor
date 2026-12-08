@@ -1,0 +1,217 @@
+﻿@page "/invitations/accept"
+@attribute [Authorize]
+@implements IDisposable
+@using System.Net
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Forms
+@using Usterki.Client
+@using Usterki.Client.Residents
+@using Usterki.Contracts.Residents
+@inject ResidentInvitationsClient Invitations
+@inject AuthSession Session
+@inject NavigationManager Navigation
+
+<h1>Dołącz do lokalu</h1>
+<p>Przyjmujesz zaproszenie jako <strong>@Session.User?.Email</strong>.</p>
+
+@if (_error is not null)
+{
+    <div class="alert alert-danger" role="alert">@_error</div>
+}
+
+@if (_accepted is not null)
+{
+    <div class="alert alert-success" role="status">
+        Zaproszenie zostało przyjęte. Masz dostęp do przypisanego lokalu.
+    </div>
+
+    @if (_profileNeedsRefresh)
+    {
+        <p>Odśwież profil, aby zobaczyć aktualne członkostwo.</p>
+        <button type="button" class="btn btn-primary"
+                disabled="@_busy" @onclick="RefreshProfileAsync">
+            Odśwież profil
+        </button>
+    }
+    else
+    {
+        <a href="/tickets/new" class="btn btn-primary">Dodaj zgłoszenie</a>
+        <a href="/" class="btn btn-outline-secondary ms-2">Moje konto</a>
+    }
+}
+else if (_uncertain)
+{
+    <p>
+        Zaproszenie mogło zostać przyjęte. Odśwież profil, a następnie
+        sprawdź listę lokali w formularzu nowego zgłoszenia.
+    </p>
+    <button type="button" class="btn btn-primary me-2"
+            disabled="@_busy" @onclick="RefreshProfileAsync">
+        Odśwież profil
+    </button>
+    <a href="/tickets/new" class="btn btn-outline-primary">Sprawdź lokale</a>
+    <div class="mt-3">
+        <button type="button" class="btn btn-outline-secondary"
+                disabled="@_busy" @onclick="ReturnToForm">
+            Wróć do wpisywania kodu po sprawdzeniu
+        </button>
+    </div>
+}
+else
+{
+    <p>
+        Wklej kod otrzymany od właściciela lub zarządcy. Zaproszenie musi być
+        wystawione na adres e-mail Twojego konta.
+    </p>
+
+    <EditForm Model="_form" OnValidSubmit="AcceptAsync"
+              FormName="accept-resident-invitation">
+        <DataAnnotationsValidator />
+        <ValidationSummary />
+
+        <fieldset disabled="@_busy">
+            <div class="mb-3">
+                <label for="invitation-token" class="form-label">Kod zaproszenia</label>
+                <InputTextArea id="invitation-token" class="form-control"
+                               rows="3" maxlength="200" autocomplete="off"
+                               autocapitalize="none" spellcheck="false"
+                               @bind-Value="_form.Token" />
+            </div>
+            <button type="submit" class="btn btn-primary">
+                @(_busy ? "Przyjmowanie zaproszenia…" : "Przyjmij zaproszenie")
+            </button>
+        </fieldset>
+    </EditForm>
+}
+
+<p class="mt-3"><a href="/">Wróć do mojego konta</a></p>
+
+@code {
+    private readonly AcceptResidentInvitationRequest _form = new();
+    private readonly CancellationTokenSource _lifetime = new();
+    private AcceptedResidentInvitationResponse? _accepted;
+    private bool _busy;
+    private bool _uncertain;
+    private bool _profileNeedsRefresh;
+    private bool _disposed;
+    private string? _error;
+
+    private async Task AcceptAsync()
+    {
+        if (_busy || _uncertain || _accepted is not null || _disposed)
+            return;
+
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            var result = await Invitations.AcceptAsync(_form, _lifetime.Token);
+
+            if (_disposed)
+                return;
+
+
+            _accepted = result;
+            _form.Token = string.Empty;
+            _profileNeedsRefresh = true;
+
+            await RefreshProfileCoreAsync();
+        }
+        catch (Exception) when (_disposed)
+        {
+        }
+        catch (SessionExpiredException)
+        {
+            Navigation.NavigateTo("/login", replace: true);
+        }
+        catch (ApiWriteUncertainException) when (_accepted is null)
+        {
+            _uncertain = true;
+            _error = "Nie udało się potwierdzić przyjęcia zaproszenia. " +
+                     "Sprawdź dostęp do lokalu przed ponowieniem operacji.";
+        }
+        catch (ApiRequestException exception)
+            when (_accepted is null && exception.StatusCode == HttpStatusCode.BadRequest)
+        {
+            _error = "Zaproszenie jest nieprawidłowe, wygasło, zostało cofnięte " +
+                     "albo jest przeznaczone dla innego konta.";
+        }
+        catch (ApiRequestException exception)
+            when (_accepted is null && exception.StatusCode == HttpStatusCode.Conflict)
+        {
+            _error = "Obecne członkostwo lub przypisanie do lokalu nie pozwala " +
+                     "przyjąć zaproszenia albo dane właśnie się zmieniły. " +
+                     "Sprawdź dostęp do lokalu; w razie potrzeby skontaktuj się z zarządcą.";
+        }
+        catch (ApiRequestException exception)
+            when (_accepted is null && exception.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            _error = "Zbyt wiele prób. Odczekaj chwilę i spróbuj ponownie.";
+        }
+        catch (Exception)
+        {
+            _error = _accepted is not null
+                ? "Zaproszenie zostało przyjęte, ale nie udało się odświeżyć profilu."
+                : "Nie udało się przyjąć zaproszenia. Spróbuj ponownie później.";
+        }
+        finally
+        {
+            if (!_disposed)
+                _busy = false;
+        }
+    }
+
+    private async Task RefreshProfileAsync()
+    {
+        if (_busy || _disposed)
+            return;
+
+        _busy = true;
+        _error = null;
+
+        try
+        {
+            await RefreshProfileCoreAsync();
+        }
+        catch (Exception) when (_disposed)
+        {
+        }
+        catch (SessionExpiredException)
+        {
+            Navigation.NavigateTo("/login", replace: true);
+        }
+        catch (Exception)
+        {
+            _error = "Nie udało się odświeżyć profilu. Spróbuj ponownie później.";
+        }
+        finally
+        {
+            if (!_disposed)
+                _busy = false;
+        }
+    }
+
+    private async Task RefreshProfileCoreAsync()
+    {
+        await Session.RefreshProfileAsync();
+
+        if (!_disposed)
+            _profileNeedsRefresh = false;
+    }
+
+    private void ReturnToForm()
+    {
+        _uncertain = false;
+        _error = null;
+        _form.Token = string.Empty;
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        _form.Token = string.Empty;
+    }
+}

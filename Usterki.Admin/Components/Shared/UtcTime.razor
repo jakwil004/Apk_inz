@@ -1,0 +1,30 @@
+﻿@inject IJSRuntime JS
+<time datetime="@UtcValue.ToString("O")">@_text</time>
+
+@code {
+    [Parameter] public DateTime Value { get; set; }
+    private string _text = string.Empty;
+    private DateTime _formattedValue;
+    private DateTime UtcValue => Value.Kind == DateTimeKind.Unspecified
+        ? DateTime.SpecifyKind(Value, DateTimeKind.Utc) : Value.ToUniversalTime();
+
+    protected override void OnParametersSet()
+    {
+        if (_formattedValue != UtcValue)
+            _text = UtcValue.ToString("yyyy-MM-dd HH:mm 'UTC'");
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var value = UtcValue;
+        if (_formattedValue == value) return;
+        _formattedValue = value;
+        try
+        {
+            _text = await JS.InvokeAsync<string>("usterkiAdmin.formatDate", value.ToString("O"));
+            StateHasChanged();
+        }
+        catch (JSDisconnectedException) { }
+        catch (JSException) { }
+    }
+}

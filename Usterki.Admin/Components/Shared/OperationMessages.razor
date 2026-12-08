@@ -1,0 +1,33 @@
+﻿@if (!string.IsNullOrWhiteSpace(Error))
+{
+    <div class="alert error" role="alert">@Error</div>
+}
+@if (!string.IsNullOrWhiteSpace(Message))
+{
+    <div class="alert success" role="status">@Message</div>
+}
+@if (Uncertain)
+{
+    <div class="alert warning">
+        <p>Automatyczne ponowienie zapisu zostało zatrzymane.</p>
+        @if (Checked && OnAllowWrite.HasDelegate)
+        {
+            <button type="button" class="secondary" disabled="@Busy" @onclick="OnAllowWrite">
+                Sprawdziłem wynik — odblokuj formularz
+            </button>
+        }
+        else if (OnAllowWrite.HasDelegate)
+        {
+            <p>Odśwież listę i sprawdź, czy zapisany element już się na niej znajduje.</p>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public string? Message { get; set; }
+    [Parameter] public bool Uncertain { get; set; }
+    [Parameter] public bool Checked { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback OnAllowWrite { get; set; }
+}

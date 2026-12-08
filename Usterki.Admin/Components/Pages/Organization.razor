@@ -1,0 +1,117 @@
+﻿@page "/organizations/{OrganizationId:guid}"
+@attribute [Authorize]
+@inherits AdminPageBase
+@inject AdminPropertiesClient Properties
+
+<PageTitle>Budynki — Usterki</PageTitle>
+<p><a href="/">Organizacje</a></p>
+<div class="heading">
+    <h1>@(ManagedOrganization(OrganizationId)?.OrganizationName ?? "Organizacja")</h1>
+    <button type="button" class="secondary" disabled="@Busy" @onclick="ReloadAsync">Odśwież</button>
+</div>
+<OperationMessages Error="@Error" Message="@Message" Uncertain="WriteUncertain"
+                   Checked="CheckedAfterUncertain" Busy="Busy" OnAllowWrite="AllowWriteAfterChecking" />
+
+@if (!Unavailable && ManagedOrganization(OrganizationId) is not null)
+{
+    <h2>Budynki</h2>
+    @if (_data is null)
+    {
+        <p>Ładowanie budynków…</p>
+    }
+    else
+    {
+        @if (_data.Items.Count == 0)
+        {
+            <p>Brak budynków. Dodaj pierwszy budynek poniżej.</p>
+        }
+        else
+        {
+            <div class="table-scroll">
+                <table>
+                    <thead><tr><th>Nazwa</th><th>Adres</th><th></th></tr></thead>
+                    <tbody>
+                    @foreach (var building in _data.Items)
+                    {
+                        <tr>
+                            <td>@building.Name</td>
+                            <td>@building.Street @building.BuildingNumber, @building.PostalCode @building.City</td>
+                            <td><a href="@($"/organizations/{OrganizationId:D}/buildings/{building.Id:D}")">Lokale</a></td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        }
+        <Pager Page="_page" PageSize="PageSize" TotalCount="_data.TotalCount"
+               Busy="Busy" OnPageChanged="ChangePageAsync" />
+    }
+
+    <section class="card narrow">
+        <h2>Dodaj budynek</h2>
+        <EditForm Model="_form" OnValidSubmit="CreateAsync" FormName="admin-create-building">
+            <DataAnnotationsValidator /><ValidationSummary />
+            <fieldset disabled="@(Busy || WriteUncertain)">
+                <label for="building-name">Nazwa budynku</label>
+                <InputText id="building-name" maxlength="150" @bind-Value="_form.Name" />
+                <label for="building-city">Miejscowość</label>
+                <InputText id="building-city" maxlength="100" @bind-Value="_form.City" />
+                <label for="building-postal">Kod pocztowy</label>
+                <InputText id="building-postal" maxlength="20" @bind-Value="_form.PostalCode" />
+                <label for="building-street">Ulica</label>
+                <InputText id="building-street" maxlength="150" @bind-Value="_form.Street" />
+                <label for="building-number">Numer budynku</label>
+                <InputText id="building-number" maxlength="20" @bind-Value="_form.BuildingNumber" />
+                <button type="submit">Dodaj budynek</button>
+            </fieldset>
+        </EditForm>
+    </section>
+}
+else
+{
+    <p>Nie masz dostępu do zarządzania tą organizacją.</p>
+}
+
+@code {
+    [Parameter] public Guid OrganizationId { get; set; }
+    private const int PageSize = 10;
+    private int _page = 1;
+    private PagedResponse<BuildingResponse>? _data;
+    private readonly CreateBuildingRequest _form = new();
+
+    protected override Task OnInitializedAsync() => ReloadAsync();
+
+    private Task ReloadAsync() => RunAsync(async token =>
+    {
+        if (ManagedOrganization(OrganizationId) is null) { Unavailable = true; return; }
+        var result = await Properties.GetBuildingsAsync(OrganizationId, _page, PageSize, token);
+        var lastPage = Math.Max(1, (int)Math.Ceiling(result.TotalCount / (double)PageSize));
+        if (_page > lastPage)
+        {
+            _page = lastPage;
+            result = await Properties.GetBuildingsAsync(OrganizationId, _page, PageSize, token);
+        }
+        if (Disposed) return;
+        _data = result;
+        Unavailable = false;
+        MarkChecked();
+    });
+
+    private Task ChangePageAsync(int page)
+    {
+        if (Busy) return Task.CompletedTask;
+        _page = page;
+        return ReloadAsync();
+    }
+
+    private Task CreateAsync()
+    {
+        if (WriteUncertain || Unavailable) return Task.CompletedTask;
+        return RunAsync(async token =>
+        {
+            var result = await Properties.CreateBuildingAsync(OrganizationId, _form, token);
+            if (!Disposed)
+                Navigation.NavigateTo($"/organizations/{OrganizationId:D}/buildings/{result.Id:D}");
+        });
+    }
+}

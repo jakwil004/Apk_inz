@@ -1,0 +1,64 @@
+﻿@page "/login"
+@inherits AdminPageBase
+
+<PageTitle>Logowanie — Usterki</PageTitle>
+<section class="card narrow">
+    <h1>Panel zarządzania</h1>
+    <p>Zaloguj się kontem właściciela lub zarządcy. Istniejące konto może też utworzyć nową organizację.</p>
+    <OperationMessages Error="@Error" />
+    @if (Session.Notice is { } notice)
+    {
+        <p class="muted">@notice</p>
+    }
+    <EditForm Model="_form" OnValidSubmit="LoginAsync" FormName="admin-login">
+        <DataAnnotationsValidator />
+        <ValidationSummary />
+        <fieldset disabled="@Busy">
+            <label for="login-email">E-mail</label>
+            <InputText id="login-email" type="email" autocomplete="username"
+                       maxlength="256" @bind-Value="_form.Email" />
+            <label for="login-password">Hasło</label>
+            <InputText id="login-password" type="password" autocomplete="current-password"
+                       maxlength="128" @bind-Value="_form.Password" />
+            <button type="submit">@(Busy ? "Logowanie…" : "Zaloguj się")</button>
+        </fieldset>
+    </EditForm>
+    <p>Zakładasz pierwszą organizację? <a href="/register-owner">Załóż konto właściciela</a>.</p>
+</section>
+
+@code {
+    private readonly LoginRequest _form = new();
+
+    protected override void OnInitialized()
+    {
+        if (Session.User is not null)
+            Navigation.NavigateTo("/", replace: true);
+    }
+
+    private Task LoginAsync() => RunAsync(async token =>
+    {
+        try
+        {
+            await Session.LoginAsync(new LoginRequest
+            {
+                Email = _form.Email.Trim(), Password = _form.Password
+            }, token);
+            if (!Disposed)
+                Navigation.NavigateTo("/", replace: true);
+        }
+        catch (ApiRequestException exception) when (exception.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            Error = "Nieprawidłowe dane logowania lub konto jest niedostępne.";
+        }
+        finally
+        {
+            _form.Password = string.Empty;
+        }
+    });
+
+    public override void Dispose()
+    {
+        _form.Password = string.Empty;
+        base.Dispose();
+    }
+}

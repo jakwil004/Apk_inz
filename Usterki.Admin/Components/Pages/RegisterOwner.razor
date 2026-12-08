@@ -1,0 +1,97 @@
+﻿@page "/register-owner"
+@inherits AdminPageBase
+@inject RegistrationClient Registration
+
+<PageTitle>Konto właściciela — Usterki</PageTitle>
+<section class="card narrow">
+    <h1>Załóż konto właściciela</h1>
+    <OperationMessages Error="@Error" />
+    @if (_created)
+    {
+        <div class="alert success">Utworzono konto i organizację.</div>
+        <a class="button" href="/login">Przejdź do logowania</a>
+    }
+    else if (Session.User is not null)
+    {
+        <p>Masz już konto. Nową organizację utworzysz na stronie organizacji.</p>
+        <a href="/">Moje organizacje</a>
+    }
+    else if (WriteUncertain)
+    {
+        <p>Konto mogło zostać utworzone. Najpierw spróbuj się zalogować.</p>
+        <a class="button" href="/login">Sprawdź logowanie</a>
+        <button type="button" class="secondary" @onclick="AllowRetry">Wróć do formularza po sprawdzeniu</button>
+    }
+    else
+    {
+        <p>Jeśli masz już konto mieszkańca lub serwisanta, <a href="/login">zaloguj się</a> i utwórz organizację.</p>
+        <EditForm Model="_form" OnValidSubmit="RegisterAsync" FormName="admin-register-owner">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+            <fieldset disabled="@Busy">
+                <label for="owner-first">Imię</label>
+                <InputText id="owner-first" maxlength="100" autocomplete="given-name" @bind-Value="_form.FirstName" />
+                <label for="owner-last">Nazwisko</label>
+                <InputText id="owner-last" maxlength="100" autocomplete="family-name" @bind-Value="_form.LastName" />
+                <label for="owner-email">E-mail</label>
+                <InputText id="owner-email" type="email" maxlength="256" autocomplete="email" @bind-Value="_form.Email" />
+                <label for="owner-password">Hasło (12–128 znaków)</label>
+                <InputText id="owner-password" type="password" maxlength="128" autocomplete="new-password" @bind-Value="_form.Password" />
+                <label for="owner-confirm">Powtórz hasło</label>
+                <InputText id="owner-confirm" type="password" maxlength="128" autocomplete="new-password" @bind-Value="_form.ConfirmPassword" />
+                <label for="owner-organization">Nazwa organizacji</label>
+                <InputText id="owner-organization" maxlength="200" @bind-Value="_form.OrganizationName" />
+                <button type="submit">@(Busy ? "Tworzenie…" : "Utwórz konto i organizację")</button>
+            </fieldset>
+        </EditForm>
+    }
+</section>
+
+@code {
+    private readonly OwnerForm _form = new();
+    private bool _created;
+
+    private Task RegisterAsync()
+    {
+        if (WriteUncertain || _created || Session.User is not null)
+            return Task.CompletedTask;
+
+        return RunAsync(async token =>
+        {
+            try
+            {
+                await Registration.RegisterOwnerAsync(new RegisterOwnerRequest
+                {
+                    FirstName = _form.FirstName, LastName = _form.LastName,
+                    Email = _form.Email, Password = _form.Password,
+                    OrganizationName = _form.OrganizationName
+                }, token);
+                if (!Disposed)
+                    _created = true;
+            }
+            finally
+            {
+                _form.Password = _form.ConfirmPassword = string.Empty;
+            }
+        });
+    }
+
+    private void AllowRetry() { WriteUncertain = false; Error = null; }
+
+    public override void Dispose()
+    {
+        _form.Password = _form.ConfirmPassword = string.Empty;
+        base.Dispose();
+    }
+
+    private sealed class OwnerForm
+    {
+        [Required, StringLength(100)] public string FirstName { get; set; } = string.Empty;
+        [Required, StringLength(100)] public string LastName { get; set; } = string.Empty;
+        [Required, EmailAddress, StringLength(256)] public string Email { get; set; } = string.Empty;
+        [Required, StringLength(128, MinimumLength = 12)] public string Password { get; set; } = string.Empty;
+        [Required, Compare(nameof(Password), ErrorMessage = "Hasła muszą być jednakowe.")]
+        public string ConfirmPassword { get; set; } = string.Empty;
+        [Required, StringLength(200)] public string OrganizationName { get; set; } = string.Empty;
+    }
+}

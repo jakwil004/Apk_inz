@@ -51,7 +51,10 @@ else
             @(_busy ? "Logowanie..." : "Zaloguj się")
         </button>
     </EditForm>
+
+	<p class="mt-3"><a href="/register">Nie masz konta? Załóż je</a></p>
 }
+
 
 @code {
     private readonly LoginRequest _form = new();

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Usterki.Client;
 using Usterki.Mobile.Services;
 using Usterki.Client.Tickets;
+using Usterki.Client.Residents;
 
 namespace Usterki.Mobile
 {
@@ -47,6 +48,9 @@ namespace Usterki.Mobile
             builder.Services.AddSingleton<NativePhotoService>();
 
             builder.Services.AddSingleton<TechnicianTicketsClient>();
+
+            builder.Services.AddSingleton<RegistrationClient>();
+            builder.Services.AddSingleton<ResidentInvitationsClient>();
 
             return builder.Build();
         }

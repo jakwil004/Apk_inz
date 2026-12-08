@@ -1,0 +1,20 @@
+﻿<nav class="pager" aria-label="Strony listy">
+    <button type="button" class="secondary" disabled="@(Busy || Page <= 1)"
+            @onclick="() => OnPageChanged.InvokeAsync(Page - 1)">
+        Poprzednia
+    </button>
+    <span>Strona @Page z @PageCount · Wyników: @TotalCount</span>
+    <button type="button" class="secondary" disabled="@(Busy || Page >= PageCount)"
+            @onclick="() => OnPageChanged.InvokeAsync(Page + 1)">
+        Następna
+    </button>
+</nav>
+
+@code {
+    [Parameter] public int Page { get; set; } = 1;
+    [Parameter] public int PageSize { get; set; } = 10;
+    [Parameter] public int TotalCount { get; set; }
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback<int> OnPageChanged { get; set; }
+    private int PageCount => Math.Max(1, (int)Math.Ceiling(TotalCount / (double)PageSize));
+}

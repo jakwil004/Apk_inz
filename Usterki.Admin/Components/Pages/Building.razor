@@ -1,0 +1,112 @@
+﻿@page "/organizations/{OrganizationId:guid}/buildings/{BuildingId:guid}"
+@attribute [Authorize]
+@inherits AdminPageBase
+@inject AdminPropertiesClient Properties
+
+<PageTitle>Lokale — Usterki</PageTitle>
+<p><a href="@($"/organizations/{OrganizationId:D}")">Wróć do budynków</a></p>
+<div class="heading">
+    <h1>@(_building?.Name ?? "Lokale")</h1>
+    <button type="button" class="secondary" disabled="@Busy" @onclick="ReloadAsync">Odśwież</button>
+</div>
+<OperationMessages Error="@Error" Message="@Message" Uncertain="WriteUncertain"
+                   Checked="CheckedAfterUncertain" Busy="Busy" OnAllowWrite="AllowWriteAfterChecking" />
+
+@if (!Unavailable && _building is not null && _data is not null)
+{
+    <p>@_building.Street @_building.BuildingNumber, @_building.PostalCode @_building.City</p>
+    <h2>Lokale</h2>
+    @if (_data.Items.Count == 0)
+    {
+        <p>Brak lokali w tym budynku.</p>
+    }
+    else
+    {
+        <div class="table-scroll">
+            <table>
+                <thead><tr><th>Numer</th><th>Piętro</th><th></th></tr></thead>
+                <tbody>
+                @foreach (var unit in _data.Items)
+                {
+                    <tr>
+                        <td>@unit.Number</td>
+                        <td>@(unit.Floor?.ToString() ?? "—")</td>
+                        <td><a href="@($"/organizations/{OrganizationId:D}/buildings/{BuildingId:D}/units/{unit.Id:D}")">Lokal i zaproszenie</a></td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    }
+    <Pager Page="_page" PageSize="PageSize" TotalCount="_data.TotalCount"
+           Busy="Busy" OnPageChanged="ChangePageAsync" />
+
+    <section class="card narrow">
+        <h2>Dodaj lokal</h2>
+        <EditForm Model="_form" OnValidSubmit="CreateAsync" FormName="admin-create-unit">
+            <DataAnnotationsValidator /><ValidationSummary />
+            <fieldset disabled="@(Busy || WriteUncertain)">
+                <label for="unit-number">Numer lokalu</label>
+                <InputText id="unit-number" maxlength="20" @bind-Value="_form.Number" />
+                <label for="unit-floor">Piętro (opcjonalnie)</label>
+                <InputNumber id="unit-floor" TValue="int?" @bind-Value="_form.Floor" />
+                <button type="submit">Dodaj lokal</button>
+            </fieldset>
+        </EditForm>
+    </section>
+}
+else if (Busy)
+{
+    <p>Ładowanie lokali…</p>
+}
+
+@code {
+    [Parameter] public Guid OrganizationId { get; set; }
+    [Parameter] public Guid BuildingId { get; set; }
+    private const int PageSize = 10;
+    private int _page = 1;
+    private BuildingResponse? _building;
+    private PagedResponse<UnitResponse>? _data;
+    private readonly CreateUnitRequest _form = new();
+
+    protected override Task OnInitializedAsync() => ReloadAsync();
+
+    private Task ReloadAsync() => RunAsync(async token =>
+    {
+        if (ManagedOrganization(OrganizationId) is null)
+        {
+            Unavailable = true; Error = "Nie masz dostępu do tej organizacji."; return;
+        }
+        var building = await Properties.GetBuildingAsync(OrganizationId, BuildingId, token);
+        var units = await Properties.GetUnitsAsync(OrganizationId, BuildingId, _page, PageSize, token);
+        var lastPage = Math.Max(1, (int)Math.Ceiling(units.TotalCount / (double)PageSize));
+        if (_page > lastPage)
+        {
+            _page = lastPage;
+            units = await Properties.GetUnitsAsync(OrganizationId, BuildingId, _page, PageSize, token);
+        }
+        if (Disposed) return;
+        _building = building;
+        _data = units;
+        Unavailable = false;
+        MarkChecked();
+    });
+
+    private Task ChangePageAsync(int page)
+    {
+        if (Busy) return Task.CompletedTask;
+        _page = page;
+        return ReloadAsync();
+    }
+
+    private Task CreateAsync()
+    {
+        if (WriteUncertain || Unavailable) return Task.CompletedTask;
+        return RunAsync(async token =>
+        {
+            var result = await Properties.CreateUnitAsync(OrganizationId, BuildingId, _form, token);
+            if (!Disposed)
+                Navigation.NavigateTo($"/organizations/{OrganizationId:D}/buildings/{BuildingId:D}/units/{result.Id:D}");
+        });
+    }
+}

@@ -6,7 +6,7 @@ Projekt i implementacja aplikacji mobilnej i panelu administracyjnego do zgłasz
 
 Design and implementation of a mobile application and an administrative panel for reporting and managing faults in buildings.
 
-> Projekt w trakcie implementacji aplikacji mobilnej.
+> Projekt w trakcie implementacji panelu administracyjnego około 90% gotowości całego projektu.
 
 ## Cel projektu
 Celem jest zaprojektowanie i implementacja aplikacji mobilnej i panelu administracyjnego wspierających oraz upraszczających proces zgłaszania i obsługi usterek występujących w budynkach.
@@ -49,13 +49,14 @@ Zadania do realizacji:
 - [x] Testy integracyjne backendu.
 - [x] Przydzielanie serwisantów do zgłoszeń.
 - [x] Przesyłanie zdjęć i bezpieczny dostęp do załączników.
-- [ ] Aplikacja mobilna .NET MAUI Blazor Hybrid.
-- [ ] Wykonywanie zdjęć natywnym aparatem telefonu.
-- [ ] Panel administracyjny w Blazor.
+- [x] Aplikacja mobilna .NET MAUI Blazor Hybrid.
+- [x] Wykonywanie zdjęć natywnym aparatem telefonu.
+- [x] Panel administracyjny w Blazor.
 - [x] Rozbudowane filtrowanie zgłoszeń.
 - [x] Powiadomienia push.
 - [x] Eksport zgłoszeń do CSV i PDF.
 - [x] Rozszerzenie testów bezpieczeństwa i testów klientów.
+- [ ] Poprawa grafiki i UX aplikacji mobilnej i panelu administracyjnego.
 - [ ] Dokumentacja wdrożenia.
 
 ## Technologie

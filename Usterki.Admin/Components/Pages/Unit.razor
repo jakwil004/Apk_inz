@@ -1,0 +1,153 @@
+﻿@page "/organizations/{OrganizationId:guid}/buildings/{BuildingId:guid}/units/{UnitId:guid}"
+@attribute [Authorize]
+@inherits AdminPageBase
+@inject AdminPropertiesClient Properties
+@inject IJSRuntime JS
+
+<PageTitle>Lokal i zaproszenie — Usterki</PageTitle>
+<p><a href="@($"/organizations/{OrganizationId:D}/buildings/{BuildingId:D}")">Wróć do lokali</a></p>
+<div class="heading">
+    <h1>Lokal @(_unit?.Number ?? "")</h1>
+    <button type="button" class="secondary" disabled="@Busy" @onclick="ReloadAsync">Odśwież</button>
+</div>
+<OperationMessages Error="@Error" Message="@Message" Uncertain="WriteUncertain" />
+
+@if (!Unavailable && _unit is not null && _building is not null)
+{
+    <p>@_building.Name · @_building.Street @_building.BuildingNumber, @_building.City</p>
+    <p>Piętro: @(_unit.Floor?.ToString() ?? "nie podano")</p>
+
+    @if (_invitation is { } invitation)
+    {
+        <section class="card narrow">
+            <h2>Zaproszenie gotowe</h2>
+            <p>Adresat: <strong>@invitation.Email</strong></p>
+            <p>Ważne do: <UtcTime Value="invitation.ExpiresAtUtc" /></p>
+            <p>Przekaż kod adresatowi. W aplikacji mobilnej wybierze „Mam kod zaproszenia”.</p>
+            <label for="invitation-code">Kod zaproszenia</label>
+            <textarea id="invitation-code" class="code" rows="4" readonly>@invitation.Token</textarea>
+            <div class="actions">
+                <button type="button" disabled="@Busy" @onclick="CopyCodeAsync">Kopiuj kod</button>
+                <button type="button" class="danger" disabled="@Busy" @onclick="RevokeAsync">Cofnij zaproszenie</button>
+                <button type="button" class="secondary" disabled="@Busy" @onclick="NewInvitation">Kolejne zaproszenie</button>
+            </div>
+            <p class="muted">Zapisz lub skopiuj kod przed opuszczeniem tej strony.</p>
+        </section>
+    }
+    else
+    {
+        <section class="card narrow">
+            <h2>Zaproś mieszkańca</h2>
+            <p>Zaproszenie nada dostęp mieszkańca do tego lokalu. Kod jest ważny przez 7 dni.</p>
+            @if (WriteUncertain)
+            {
+                <p>Odpowiedź z kodem mogła zostać utracona. Możesz świadomie utworzyć nowe zaproszenie.
+                   Wcześniejszy kod, jeżeli powstał, wygaśnie po upływie ważności.</p>
+                <button type="button" class="secondary" disabled="@Busy" @onclick="NewInvitation">
+                    Chcę utworzyć nowy kod
+                </button>
+            }
+            <EditForm Model="_form" OnValidSubmit="InviteAsync" FormName="admin-invite-resident">
+                <DataAnnotationsValidator /><ValidationSummary />
+                <fieldset disabled="@(Busy || WriteUncertain)">
+                    <label for="resident-email">E-mail mieszkańca</label>
+                    <InputText id="resident-email" type="email" maxlength="256" @bind-Value="_form.Email" />
+                    <button type="submit">Utwórz zaproszenie</button>
+                </fieldset>
+            </EditForm>
+        </section>
+    }
+}
+else if (Busy)
+{
+    <p>Ładowanie lokalu…</p>
+}
+
+@code {
+    [Parameter] public Guid OrganizationId { get; set; }
+    [Parameter] public Guid BuildingId { get; set; }
+    [Parameter] public Guid UnitId { get; set; }
+    private BuildingResponse? _building;
+    private UnitResponse? _unit;
+    private CreateResidentInvitationRequest _form = new();
+    private ResidentInvitationResponse? _invitation;
+
+    protected override Task OnInitializedAsync() => ReloadAsync();
+
+    private Task ReloadAsync() => RunAsync(async token =>
+    {
+        if (ManagedOrganization(OrganizationId) is null)
+        {
+            Unavailable = true; Error = "Nie masz dostępu do tej organizacji."; return;
+        }
+        var building = await Properties.GetBuildingAsync(OrganizationId, BuildingId, token);
+        var unit = await Properties.GetUnitAsync(OrganizationId, BuildingId, UnitId, token);
+        if (Disposed) return;
+        _building = building;
+        _unit = unit;
+        Unavailable = false;
+    });
+
+    private Task InviteAsync()
+    {
+        if (WriteUncertain || Unavailable || _invitation is not null) return Task.CompletedTask;
+        return RunAsync(async token =>
+        {
+            var result = await Properties.InviteResidentAsync(
+                OrganizationId, BuildingId, UnitId, _form, token);
+            if (Disposed) return;
+            _invitation = result;
+            Message = "Utworzono zaproszenie. Przekaż kod mieszkańcowi.";
+        });
+    }
+
+    private Task RevokeAsync()
+    {
+        var invitation = _invitation;
+        if (invitation is null || Unavailable) return Task.CompletedTask;
+        return RunAsync(async token =>
+        {
+            try
+            {
+                await Properties.RevokeInvitationAsync(OrganizationId, invitation.Id, token);
+                if (Disposed) return;
+                Message = "Cofnięto zaproszenie.";
+            }
+            catch (ApiRequestException exception) when (exception.StatusCode == HttpStatusCode.NotFound)
+            {
+                Message = "Zaproszenie nie jest już dostępne do cofnięcia. Mogło zostać przyjęte lub cofnięte wcześniej.";
+            }
+            _invitation = null;
+            WriteUncertain = false;
+        });
+    }
+
+    private Task CopyCodeAsync() => RunAsync(async token =>
+    {
+        if (_invitation is null) return;
+        try
+        {
+            await JS.InvokeVoidAsync("usterkiAdmin.copyText", token, _invitation.Token);
+            if (!Disposed) Message = "Skopiowano kod.";
+        }
+        catch (JSException)
+        {
+            Error = "Przeglądarka zablokowała schowek. Zaznacz kod i skopiuj go ręcznie.";
+        }
+    });
+
+    private void NewInvitation()
+    {
+        if (Busy) return;
+        _invitation = null;
+        _form = new();
+        WriteUncertain = false;
+        Error = Message = null;
+    }
+
+    public override void Dispose()
+    {
+        _invitation = null;
+        base.Dispose();
+    }
+}

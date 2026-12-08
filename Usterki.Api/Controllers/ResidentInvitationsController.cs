@@ -11,6 +11,7 @@ using Usterki.Api.Authorization;
 using Usterki.Contracts.Residents;
 using Usterki.Domain.Entities;
 using Usterki.Domain.Enums;
+using Usterki.Infrastructure.Access;
 using Usterki.Infrastructure.Identity;
 using Usterki.Infrastructure.Persistence;
 
@@ -51,22 +52,15 @@ public sealed class ResidentInvitationsController : ControllerBase
             cancellationToken);
 
         if (!unitExists)
-        {
             return NotFound();
-        }
 
-        var subject = User.FindFirst(
-            JwtRegisteredClaimNames.Sub)?.Value;
+        var subject = User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
 
         if (!Guid.TryParse(subject, out var userId))
-        {
             return Unauthorized();
-        }
 
         var email = request.Email.Trim();
-
-        var token = Convert.ToBase64String(
-            RandomNumberGenerator.GetBytes(64));
+        var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
 
         var invitation = new ResidentInvitation
         {
@@ -116,13 +110,11 @@ public sealed class ResidentInvitationsController : ControllerBase
                 cancellationToken);
 
         if (updated == 0)
-        {
             return NotFound();
-        }
 
         return NoContent();
     }
-    
+
     [HttpPost("invitations/accept")]
     [EnableRateLimiting("auth")]
     public async Task<ActionResult<AcceptedResidentInvitationResponse>> Accept(
@@ -131,23 +123,19 @@ public sealed class ResidentInvitationsController : ControllerBase
     {
         Response.Headers["Cache-Control"] = "no-store";
 
-        var subject = User.FindFirst(
-            JwtRegisteredClaimNames.Sub)?.Value;
+        var subject = User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
 
         if (!Guid.TryParse(subject, out var userId))
-        {
             return Unauthorized();
-        }
 
         var user = await _userManager.FindByIdAsync(userId.ToString());
 
         if (user is null || !user.IsActive)
-        {
             return Unauthorized();
-        }
 
         var tokenHash = HashToken(request.Token);
         var now = DateTime.UtcNow;
+
 
         var invitation = await _db.ResidentInvitations
             .AsNoTracking()
@@ -162,43 +150,45 @@ public sealed class ResidentInvitationsController : ControllerBase
                 invitation.UnitId,
                 invitation.CreatedByUserId,
                 invitation.NormalizedEmail,
-                OrganizationId =
-                    invitation.Unit.Building.OrganizationId
+                OrganizationId = invitation.Unit.Building.OrganizationId
             })
             .SingleOrDefaultAsync(cancellationToken);
 
-        
         if (invitation is null ||
             invitation.NormalizedEmail != user.NormalizedEmail)
         {
             return InvalidInvitation();
         }
 
-        //sprawdzamy czy twórca zaproszenia jest aktywny i ma uprawnienia do zarządzania
+        await using var transaction = await OrganizationWriteLock.BeginAsync(
+            _db,
+            invitation.OrganizationId,
+            cancellationToken);
+
+        var recipientStillActive = await _db.Users.AnyAsync(
+            account =>
+                account.Id == userId &&
+                account.IsActive &&
+                account.NormalizedEmail == invitation.NormalizedEmail,
+            cancellationToken);
+
+        if (!recipientStillActive)
+            return InvalidInvitation();
+
         var issuerCanManage = await _db.OrganizationMemberships.AnyAsync(
             membership =>
                 membership.UserId == invitation.CreatedByUserId &&
                 membership.OrganizationId == invitation.OrganizationId &&
                 membership.IsActive &&
                 (membership.Role == OrganizationRole.Owner ||
-                 membership.Role == OrganizationRole.Manager),
+                 membership.Role == OrganizationRole.Manager) &&
+                _db.Users.Any(issuer =>
+                    issuer.Id == invitation.CreatedByUserId && issuer.IsActive),
             cancellationToken);
 
-        var issuerIsActive = await _db.Users.AnyAsync(
-            issuer =>
-                issuer.Id == invitation.CreatedByUserId &&
-                issuer.IsActive,
-            cancellationToken);
-
-        if (!issuerCanManage || !issuerIsActive)
-        {
+        if (!issuerCanManage)
             return InvalidInvitation();
-        }
-        //transakcja obejmuje aktualizację zaproszenia, dodanie członkostwa
-        await using var transaction =
-            await _db.Database.BeginTransactionAsync(cancellationToken);
 
-        
         var acceptedAt = DateTime.UtcNow;
 
         var claimed = await _db.ResidentInvitations
@@ -214,9 +204,7 @@ public sealed class ResidentInvitationsController : ControllerBase
                 cancellationToken);
 
         if (claimed != 1)
-        {
             return InvalidInvitation();
-        }
 
         var membership = await _db.OrganizationMemberships
             .SingleOrDefaultAsync(
@@ -225,10 +213,8 @@ public sealed class ResidentInvitationsController : ControllerBase
                     item.UserId == userId,
                 cancellationToken);
 
-        
         if (membership is not null &&
-            (!membership.IsActive ||
-             membership.Role != OrganizationRole.Resident))
+            (!membership.IsActive || membership.Role != OrganizationRole.Resident))
         {
             return Conflict(new
             {
@@ -239,21 +225,18 @@ public sealed class ResidentInvitationsController : ControllerBase
 
         if (membership is null)
         {
-            _db.OrganizationMemberships.Add(
-                new OrganizationMembership
-                {
-                    OrganizationId = invitation.OrganizationId,
-                    UserId = userId,
-                    Role = OrganizationRole.Resident,
-                    IsActive = true
-                });
+            _db.OrganizationMemberships.Add(new OrganizationMembership
+            {
+                OrganizationId = invitation.OrganizationId,
+                UserId = userId,
+                Role = OrganizationRole.Resident,
+                IsActive = true
+            });
         }
 
         var assignment = await _db.UnitResidents
             .SingleOrDefaultAsync(
-                item =>
-                    item.UnitId == invitation.UnitId &&
-                    item.UserId == userId,
+                item => item.UnitId == invitation.UnitId && item.UserId == userId,
                 cancellationToken);
 
         if (assignment is not null && !assignment.IsActive)
@@ -274,7 +257,7 @@ public sealed class ResidentInvitationsController : ControllerBase
                 IsActive = true
             });
         }
-        
+
         try
         {
             await _db.SaveChangesAsync(cancellationToken);
@@ -286,8 +269,8 @@ public sealed class ResidentInvitationsController : ControllerBase
                 SqlState: PostgresErrorCodes.UniqueViolation
             })
         {
+            await transaction.RollbackAsync(CancellationToken.None);
 
-           
             return Conflict(new
             {
                 message = "Dane członkostwa zmieniły się. " +
