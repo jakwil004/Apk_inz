@@ -1,7 +1,9 @@
 ﻿using Microsoft.AspNetCore.Components.Authorization;
 using Usterki.Admin.Security;
 using Usterki.Client;
+using Usterki.Client.Members;
 using Usterki.Client.Properties;
+using Usterki.Client.Tickets;
 
 namespace Usterki.Admin.Services;
 
@@ -45,6 +47,8 @@ public static class ServiceRegistration
         services.AddScoped<ApiClient>();
         services.AddScoped<RegistrationClient>();
         services.AddScoped<AdminPropertiesClient>();
+        services.AddScoped<AdminTicketsClient>();
+        services.AddScoped<AdminMembersClient>();
         services.AddScoped<AuthenticationStateProvider, AdminAuthenticationStateProvider>();
         return services;
     }

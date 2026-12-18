@@ -4,7 +4,7 @@
 @inject AdminPropertiesClient Properties
 @inject IJSRuntime JS
 
-<PageTitle>Lokal i zaproszenie — Usterki</PageTitle>
+<PageTitle>Lokal i zaproszenie - Usterki</PageTitle>
 <p><a href="@($"/organizations/{OrganizationId:D}/buildings/{BuildingId:D}")">Wróć do lokali</a></p>
 <div class="heading">
     <h1>Lokal @(_unit?.Number ?? "")</h1>
@@ -16,6 +16,8 @@
 {
     <p>@_building.Name · @_building.Street @_building.BuildingNumber, @_building.City</p>
     <p>Piętro: @(_unit.Floor?.ToString() ?? "nie podano")</p>
+
+    <p><a class="button" href="@($"/organizations/{OrganizationId:D}/tickets?BuildingId={BuildingId:D}&UnitId={UnitId:D}")">Zgłoszenia tego lokalu</a></p>
 
     @if (_invitation is { } invitation)
     {
@@ -41,8 +43,10 @@
             <p>Zaproszenie nada dostęp mieszkańca do tego lokalu. Kod jest ważny przez 7 dni.</p>
             @if (WriteUncertain)
             {
-                <p>Odpowiedź z kodem mogła zostać utracona. Możesz świadomie utworzyć nowe zaproszenie.
-                   Wcześniejszy kod, jeżeli powstał, wygaśnie po upływie ważności.</p>
+                <p>
+                    Odpowiedź z kodem mogła zostać utracona. Możesz świadomie utworzyć nowe zaproszenie.
+                    Wcześniejszy kod, jeżeli powstał, wygaśnie po upływie ważności.
+                </p>
                 <button type="button" class="secondary" disabled="@Busy" @onclick="NewInvitation">
                     Chcę utworzyć nowy kod
                 </button>

@@ -1,0 +1,282 @@
+﻿@page "/organizations/{OrganizationId:guid}/tickets"
+@attribute [Authorize]
+@inherits AdminPageBase
+@inject AdminTicketsClient Tickets
+@inject AdminPropertiesClient Properties
+@inject IJSRuntime JS
+
+<PageTitle>Zgłoszenia — Usterki</PageTitle>
+<p><a href="@($"/organizations/{OrganizationId:D}")">Budynki organizacji</a></p>
+<div class="heading">
+    <h1>Zgłoszenia</h1>
+    <button type="button" class="secondary" disabled="@Busy" @onclick="ReloadAsync">Odśwież listę</button>
+</div>
+<p>@(ManagedOrganization(OrganizationId)?.OrganizationName)</p>
+<OperationMessages Error="@Error" Message="@Message" />
+
+@if (!Unavailable && ManagedOrganization(OrganizationId) is not null)
+{
+    @if (_scopeName is not null)
+    {
+        <p><strong>@_scopeName</strong> · <a href="@($"/organizations/{OrganizationId:D}/tickets")">Wszystkie budynki i lokale</a></p>
+    }
+    <section class="card">
+        <h2>Filtry</h2>
+        <EditForm Model="_filters" OnValidSubmit="ApplyAsync" FormName="admin-ticket-filters">
+            <DataAnnotationsValidator /><ValidationSummary />
+            <fieldset disabled="@Busy">
+                <div class="ticket-filter-grid">
+                    <div>
+                        <label for="ticket-search">Szukaj</label>
+                        <InputText id="ticket-search" maxlength="150" @bind-Value="_filters.Search" />
+                    </div>
+                    <div>
+                        <label for="ticket-status">Status</label>
+                        <InputSelect id="ticket-status" @bind-Value="_filters.Status">
+                            <option value="">Wszystkie</option>
+                            @foreach (var statusCode in TicketLabels.StatusCodes)
+                            {
+                                <option value="@(statusCode)">@TicketLabels.Status(statusCode)</option>
+                            }
+                        </InputSelect>
+                    </div>
+                    <div>
+                        <label for="ticket-category">Kategoria</label>
+                        <InputSelect id="ticket-category" @bind-Value="_filters.Category">
+                            <option value="">Wszystkie</option>
+                            @foreach (var categoryCode in TicketLabels.CategoryCodes)
+                            {
+                                <option value="@(categoryCode)">@TicketLabels.Category(categoryCode)</option>
+                            }
+                        </InputSelect>
+                    </div>
+                    <div>
+                        <label for="ticket-sort">Sortowanie</label>
+                        <InputSelect id="ticket-sort" @bind-Value="_filters.Sort">
+                            <option value="created_desc">Od najnowszych</option>
+                            <option value="created_asc">Od najstarszych</option>
+                            <option value="title_asc">Tytuł A–Z</option>
+                            <option value="title_desc">Tytuł Z–A</option>
+                        </InputSelect>
+                    </div>
+                </div>
+                <label class="ticket-checkbox">
+                    <InputCheckbox @bind-Value="_filters.UnassignedOnly" /> Tylko bez przydzielonego serwisanta
+                </label>
+                <div class="actions">
+                    <button type="submit">Zastosuj filtry</button>
+                    <button type="button" class="secondary" @onclick="ResetAsync">Wyczyść filtry</button>
+                </div>
+            </fieldset>
+        </EditForm>
+    </section>
+
+    @if (_data is null)
+    {
+        <p role="status">@(Busy ? "Ładowanie zgłoszeń…" : "Nie pobrano listy. Użyj przycisku Odśwież listę.")</p>
+    }
+    else
+    {
+        <section class="card" aria-labelledby="export-title">
+            <h2 id="export-title">Eksport zgłoszeń</h2>
+            <p>
+                Raport obejmuje wszystkie zgłoszenia pasujące do zastosowanych filtrów,
+                także poza bieżącą stroną listy. Po zmianie formularza kliknij najpierw „Zastosuj filtry”.
+            </p>
+            <p class="muted">Liczba wyników w ostatnim odczycie: @_data.TotalCount.</p>
+            <div class="actions">
+                <button type="button" class="secondary" disabled="@Busy" @onclick="ExportCsvAsync">Pobierz CSV</button>
+                <button type="button" disabled="@Busy" @onclick="ExportPdfAsync">Pobierz PDF</button>
+            </div>
+            @if (_exporting)
+            {
+                <p role="status">Przygotowywanie i pobieranie raportu…</p>
+            }
+        </section>
+
+        @if (_data.Items.Count == 0)
+        {
+            <p>Brak zgłoszeń spełniających wybrane kryteria.</p>
+        }
+        else
+        {
+            <div class="table-scroll">
+                <table>
+                    <thead><tr><th>Zgłoszenie</th><th>Status</th><th>Kategoria</th><th>Lokal</th><th>Utworzono</th></tr></thead>
+                    <tbody>
+                        @foreach (var ticket in _data.Items)
+                        {
+                            <tr @key="ticket.Id">
+                                <td>
+                                    <a href="@($"/organizations/{OrganizationId:D}/tickets/{ticket.Id:D}")">@ticket.Title</a>
+                                    @if (ticket.AssignedTechnicianId is null)
+                                    {
+                                        <div class="muted">Bez serwisanta</div>
+                                    }
+                                </td>
+                                <td>@TicketLabels.Status(ticket.Status)</td>
+                                <td>@TicketLabels.Category(ticket.Category)</td>
+                                <td><a href="@($"/organizations/{OrganizationId:D}/buildings/{ticket.BuildingId:D}/units/{ticket.UnitId:D}")">@ticket.UnitNumber</a></td>
+                                <td><UtcTime Value="ticket.CreatedAtUtc" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        <Pager Page="_applied.Page" PageSize="PageSize" TotalCount="_data.TotalCount"
+               Busy="Busy" OnPageChanged="ChangePageAsync" />
+    }
+}
+else
+{
+    <p>Nie masz dostępu do zgłoszeń tej organizacji.</p>
+}
+
+@code {
+    [Parameter] public Guid OrganizationId { get; set; }
+    [SupplyParameterFromQuery] public Guid? BuildingId { get; set; }
+    [SupplyParameterFromQuery] public Guid? UnitId { get; set; }
+
+    private const int PageSize = 20;
+    private TicketListQuery _filters = new();
+    private TicketListQuery _applied = new();
+    private PagedResponse<TicketResponse>? _data;
+    private string? _scopeName;
+    private bool _exporting;
+
+    protected override Task OnInitializedAsync()
+    {
+        _applied = Snapshot(1);
+        return ReloadAsync();
+    }
+
+    private TicketListQuery Snapshot(int page) => new()
+    {
+        Page = page,
+        PageSize = PageSize,
+        Search = _filters.Search,
+        Status = _filters.Status,
+        Category = _filters.Category,
+        Sort = _filters.Sort,
+        UnassignedOnly = _filters.UnassignedOnly,
+        BuildingId = BuildingId,
+        UnitId = UnitId
+    };
+
+    private Task ApplyAsync()
+    {
+        if (Busy) return Task.CompletedTask;
+        _applied = Snapshot(1);
+        return ReloadAsync();
+    }
+
+    private Task ResetAsync()
+    {
+        if (Busy) return Task.CompletedTask;
+        _filters = new();
+        return ApplyAsync();
+    }
+
+    private Task ChangePageAsync(int page)
+    {
+        if (Busy) return Task.CompletedTask;
+        
+        _applied.Page = page;
+        return ReloadAsync();
+    }
+
+    private Task ExportCsvAsync() => ExportAsync(TicketExportFormat.Csv);
+
+    private Task ExportPdfAsync() => ExportAsync(TicketExportFormat.Pdf);
+
+    private Task ExportAsync(TicketExportFormat format)
+    {
+        if (Busy || Unavailable || _data is null || ManagedOrganization(OrganizationId) is null)
+            return Task.CompletedTask;
+
+        var filters = TicketFilterParameters.Snapshot(_applied);
+        return RunAsync(async token =>
+        {
+            _exporting = true;
+            try
+            {
+                
+                await using var module = await JS.InvokeAsync<IJSObjectReference>(
+                    "import", token, "./exportDownloads.js");
+
+                var file = await Tickets.ExportAsync(OrganizationId, filters, format, token);
+                if (Disposed) return;
+
+                using var streamReference = new DotNetStreamReference(file.OpenRead());
+                await module.InvokeVoidAsync("downloadExport", token,
+                    file.FileName, file.ContentType, streamReference);
+
+                if (!Disposed)
+                    Message = $"Przekazano plik {file.FileName} do przeglądarki. Sprawdź listę pobranych plików.";
+            }
+            catch (TicketExportRejectedException exception)
+            {
+                Error = exception.Message;
+            }
+            catch (ApiRequestException exception) when (exception.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                Error = "Zbyt wiele eksportów w krótkim czasie. Odczekaj chwilę przed kolejną próbą.";
+            }
+            catch (ApiRequestException exception) when ((int)exception.StatusCode >= 500)
+            {
+                Error = "Nie udało się pobrać raportu z API. Spróbuj ponownie później. " +
+                        "Wpis o przygotowaniu raportu mógł już zostać zapisany.";
+            }
+            catch (InvalidDataException exception)
+            {
+                Error = exception.Message;
+            }
+            catch (IOException)
+            {
+                Error = "Przerwano pobieranie raportu. Plik nie został przekazany do przeglądarki.";
+            }
+            catch (JSDisconnectedException)
+            {
+                Error = "Utracono połączenie z panelem. Po ponownym połączeniu sprawdź pobrane pliki.";
+            }
+            catch (JSException)
+            {
+                Error = "Nie udało się potwierdzić przekazania pliku do przeglądarki. Sprawdź jej listę pobranych plików.";
+            }
+            finally
+            {
+                _exporting = false;
+            }
+        });
+    }
+
+    private Task ReloadAsync() => RunAsync(async token =>
+    {
+        _data = null;
+        if (ManagedOrganization(OrganizationId) is null)
+        {
+            Unavailable = true; return;
+        }
+        if (BuildingId is Guid buildingId && _scopeName is null)
+        {
+            var building = await Properties.GetBuildingAsync(OrganizationId, buildingId, token);
+            _scopeName = $"Budynek: {building.Name}, {building.Street} {building.BuildingNumber}";
+            if (UnitId is Guid unitId)
+            {
+                var unit = await Properties.GetUnitAsync(OrganizationId, buildingId, unitId, token);
+                _scopeName += $", lokal {unit.Number}";
+            }
+        }
+        var result = await Tickets.GetTicketsAsync(OrganizationId, _applied, token);
+        var lastPage = Math.Max(1, (int)Math.Ceiling(result.TotalCount / (double)PageSize));
+        if (_applied.Page > lastPage)
+        {
+            _applied.Page = lastPage;
+            result = await Tickets.GetTicketsAsync(OrganizationId, _applied, token);
+        }
+        if (Disposed) return;
+        _data = result;
+        Unavailable = false;
+    });
+}

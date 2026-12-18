@@ -2,6 +2,7 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Usterki.Client.Exports;
 using Usterki.Client.Photos;
 
 namespace Usterki.Client;
@@ -34,6 +35,16 @@ public sealed class ApiClient
             isWrite: true, cancellationToken: cancellationToken);
     }
 
+    public Task<TResponse> PutAsync<TRequest, TResponse>(
+        string path, TRequest body, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        return SendAsync<TResponse>(HttpMethod.Put, path,
+            contentFactory: () => JsonContent.Create(body),
+            readResponse: ReadJsonAsync<TResponse>,
+            isWrite: true, cancellationToken: cancellationToken);
+    }
+
     public Task<TResponse> PatchAsync<TRequest, TResponse>(
         string path, TRequest body, CancellationToken cancellationToken = default)
     {
@@ -44,7 +55,6 @@ public sealed class ApiClient
             isWrite: true, cancellationToken: cancellationToken);
     }
 
-    
     public Task DeleteAsync(string path, CancellationToken cancellationToken = default)
     {
         return SendAsync<bool>(HttpMethod.Delete, path,
@@ -86,10 +96,22 @@ public sealed class ApiClient
             isWrite: false, cancellationToken: cancellationToken);
     }
 
+    public Task<ExportFileContent> DownloadExportAsync(
+        string path, TicketExportFormat format, CancellationToken cancellationToken = default)
+    {
+        _ = ExportFileContent.MediaType(format);
+        return SendAsync<ExportFileContent>(HttpMethod.Get, path,
+            contentFactory: null,
+            readResponse: (response, token) => ExportFileContent.ReadAsync(response, format, token),
+            isWrite: false, cancellationToken: cancellationToken,
+            inspectResponse: TicketExportRejectedException.ThrowIfRejectedAsync);
+    }
+
     private async Task<T> SendAsync<T>(
         HttpMethod method, string path, Func<HttpContent>? contentFactory,
         Func<HttpResponseMessage, CancellationToken, Task<T>> readResponse,
-        bool isWrite, CancellationToken cancellationToken)
+        bool isWrite, CancellationToken cancellationToken,
+        Func<HttpResponseMessage, CancellationToken, Task>? inspectResponse = null)
     {
         var uri = ResolveApiUri(path);
         var grant = await _session.GetAccessAsync(cancellationToken);
@@ -127,6 +149,9 @@ public sealed class ApiClient
                 throw new SessionExpiredException();
             }
 
+            if (inspectResponse is not null)
+                await inspectResponse(response, token);
+
             await ApiRequestException.EnsureSuccessAsync(response, token);
             var result = await readResponse(response, token);
             EnsureCurrentSession();
@@ -135,6 +160,7 @@ public sealed class ApiClient
         catch (Exception exception) when (isWrite &&
             (exception is HttpRequestException or IOException or
                 OperationCanceledException or JsonException ||
+             exception is InvalidDataException ||
              exception is ApiRequestException apiException &&
                 (int)apiException.StatusCode >= 500))
         {

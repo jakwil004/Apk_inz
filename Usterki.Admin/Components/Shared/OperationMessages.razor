@@ -13,7 +13,7 @@
         @if (Checked && OnAllowWrite.HasDelegate)
         {
             <button type="button" class="secondary" disabled="@Busy" @onclick="OnAllowWrite">
-                Sprawdziłem wynik — odblokuj formularz
+                Sprawdziłem wynik - odblokuj formularz
             </button>
         }
         else if (OnAllowWrite.HasDelegate)

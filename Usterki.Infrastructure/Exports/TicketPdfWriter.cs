@@ -42,7 +42,7 @@ public static class TicketPdfWriter
                         header.Spacing(3);
 
                         header.Item()
-                            .Text("USTERKI — RAPORT ZGŁOSZEŃ")
+                            .Text("USTERKI - RAPORT ZGŁOSZEŃ")
                             .FontSize(18)
                             .SemiBold()
                             .FontColor(Colors.Blue.Darken2);

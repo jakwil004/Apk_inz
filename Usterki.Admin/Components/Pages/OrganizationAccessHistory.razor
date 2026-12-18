@@ -1,0 +1,120 @@
+﻿@page "/organizations/{OrganizationId:guid}/members/history"
+@attribute [Authorize]
+@inherits AdminPageBase
+@inject AdminMembersClient Members
+
+<PageTitle>Historia dostępu - Usterki</PageTitle>
+<p><a href="@($"/organizations/{OrganizationId:D}/members")">Członkowie organizacji</a></p>
+<div class="heading">
+    <h1>Historia dostępu</h1>
+    <button type="button" class="secondary" disabled="@Busy" @onclick="ReloadAsync">Odśwież historię</button>
+</div>
+<p>@ManagedOrganization(OrganizationId)?.OrganizationName</p>
+<OperationMessages Error="@Error" Message="@Message" />
+
+@if (!Unavailable && ManagedOrganization(OrganizationId) is not null)
+{
+    @if (UserId is Guid targetId)
+    {
+        <p>
+            Konto: <span class="code">@targetId</span> ·
+            <a href="@($"/organizations/{OrganizationId:D}/members/history")">Historia wszystkich członków</a>
+        </p>
+    }
+    <p class="muted">
+        Najnowsze wpisy są na początku. Historia zawiera zarejestrowane zmiany dostępu;
+        brak wpisu nie oznacza braku członkostwa.
+    </p>
+    @if (_data is null)
+    {
+        <p role="status">@(Busy ? "Ładowanie historii…" : "Nie pobrano historii. Użyj przycisku Odśwież historię.")</p>
+    }
+    else
+    {
+        @if (_data.Items.Count == 0)
+        {
+            <p>Brak wpisów dla wybranego zakresu.</p>
+        }
+        else
+        {
+            <div class="table-scroll">
+                <table>
+                    <thead>
+                        <tr><th>Kiedy</th><th>Operacja</th><th>Osoba</th><th>Wykonawca zmiany</th><th>Powód i skutki</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in _data.Items)
+                        {
+                            <tr @key="item.Id">
+                                <td><UtcTime Value="item.ChangedAtUtc" /></td>
+                                <td>
+                                    <strong>@MemberPresentation.AuditAction(item)</strong>
+                                    <div>@MemberPresentation.Role(item.Role)</div>
+                                    <small>
+                                        @(item.PreviousIsActive.HasValue ? MemberPresentation.Access(item.PreviousIsActive.Value) : "Brak członkostwa")
+                                        → @MemberPresentation.Access(item.IsActive)
+                                    </small>
+                                </td>
+                                <td class="member-identity">
+                                    <a class="code" href="@($"/organizations/{OrganizationId:D}/members/history?userId={item.TargetUserId:D}")">@item.TargetUserId</a>
+                                </td>
+                                <td class="member-identity"><span class="code">@item.ChangedByUserId</span></td>
+                                <td>
+                                    <div class="member-reason">@item.Reason</div>
+                                    <small>Usunięte przydziały: @item.UnassignedTickets.<br />Unieważnione zaproszenia: @item.RevokedInvitations.</small>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        <Pager Page="_page" PageSize="PageSize" TotalCount="_data.TotalCount"
+               Busy="Busy" OnPageChanged="ChangePageAsync" />
+    }
+}
+else
+{
+    <p>Nie masz dostępu do historii tej organizacji.</p>
+}
+
+@code {
+    [Parameter] public Guid OrganizationId { get; set; }
+    [SupplyParameterFromQuery(Name = "userId")] public Guid? UserId { get; set; }
+
+    private const int PageSize = 20;
+    private int _page = 1;
+    private PagedResponse<OrganizationAccessAuditResponse>? _data;
+
+
+    protected override Task OnInitializedAsync() => ReloadAsync();
+
+    private Task ChangePageAsync(int page)
+    {
+        if (Busy) return Task.CompletedTask;
+        _page = page;
+        return ReloadAsync();
+    }
+
+    private Task ReloadAsync() => RunAsync(async token =>
+    {
+        _data = null;
+        await Session.RefreshProfileAsync(token);
+        if (ManagedOrganization(OrganizationId) is null)
+        {
+            Unavailable = true;
+            return;
+        }
+
+        var result = await Members.GetAccessHistoryAsync(OrganizationId, _page, PageSize, UserId, token);
+        var lastPage = Math.Max(1, (int)Math.Ceiling(result.TotalCount / (double)PageSize));
+        if (_page > lastPage)
+        {
+            _page = lastPage;
+            result = await Members.GetAccessHistoryAsync(OrganizationId, _page, PageSize, UserId, token);
+        }
+        if (Disposed) return;
+        _data = result;
+        Unavailable = false;
+    });
+}

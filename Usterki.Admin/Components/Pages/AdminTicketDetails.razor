@@ -1,0 +1,423 @@
+﻿@page "/organizations/{OrganizationId:guid}/tickets/{TicketId:guid}"
+@attribute [Authorize]
+@inherits AdminPageBase
+@inject AdminTicketsClient Tickets
+@inject AdminPropertiesClient Properties
+@inject IJSRuntime JS
+
+<PageTitle>Szczegóły zgłoszenia - Usterki</PageTitle>
+<p><a href="@($"/organizations/{OrganizationId:D}/tickets")">Lista zgłoszeń</a></p>
+<div class="heading">
+    <h1>@(_ticket?.Title ?? "Szczegóły zgłoszenia")</h1>
+    <button type="button" class="secondary" disabled="@Busy" @onclick="ReloadAsync">Odśwież zgłoszenie</button>
+</div>
+<OperationMessages Error="@Error" Message="@Message" Uncertain="WriteUncertain"
+                   Checked="CheckedAfterUncertain" Busy="Busy" OnAllowWrite="AllowWriteAfterChecking" />
+@if (_needsReload && _ticket is not null)
+{
+    <p class="alert warning">Przed kolejnym zapisem odśwież zgłoszenie i sprawdź jego aktualny stan.</p>
+}
+
+@if (!Unavailable && _ticket is { } ticket && _building is not null)
+{
+    <section class="card">
+        <h2>Informacje o usterce</h2>
+        <p><strong>@TicketLabels.Status(ticket.Status)</strong> · @TicketLabels.Category(ticket.Category)</p>
+        <p>@_building.Name · @_building.Street @_building.BuildingNumber, @_building.PostalCode @_building.City</p>
+        <p><a href="@($"/organizations/{OrganizationId:D}/buildings/{ticket.BuildingId:D}/units/{ticket.UnitId:D}")">Lokal @ticket.UnitNumber</a></p>
+        <p><strong>Miejsce usterki:</strong> @ticket.LocationDetails</p>
+        <div class="ticket-text">@ticket.Description</div>
+        <p>Utworzono: <UtcTime Value="ticket.CreatedAtUtc" /></p>
+        <p>Serwisant: @PersonName(ticket.AssignedTechnicianId)</p>
+    </section>
+
+    <div class="ticket-edit-grid">
+        <section class="card">
+            <h2>Zmień status</h2>
+            @if (TicketLabels.SuggestedTargets(ticket.Status).Count == 0)
+            {
+                <p>Ten status kończy obsługę zgłoszenia. Obecne reguły nie pozwalają na dalszą zmianę.</p>
+            }
+            else
+            {
+                <EditForm Model="_statusForm" OnValidSubmit="ChangeStatusAsync" FormName="admin-change-ticket-status">
+                    <DataAnnotationsValidator /><ValidationSummary />
+                    <fieldset disabled="@WritesBlocked">
+                        <label for="new-status">Nowy status</label>
+                        <InputSelect id="new-status" @bind-Value="_statusForm.Status">
+                            <option value="">Wybierz status</option>
+                            @foreach (var statusCode in TicketLabels.SuggestedTargets(ticket.Status))
+                            {
+                                <option value="@(statusCode)">@TicketLabels.Status(statusCode)</option>
+                            }
+                        </InputSelect>
+                        <label for="status-reason">Powód zmiany</label>
+                        <InputTextArea id="status-reason" rows="3" maxlength="1000" @bind-Value="_statusForm.Reason" />
+                        @if (_statusForm.Status is "Closed" or "Rejected")
+                        {
+                            <label class="ticket-checkbox"><InputCheckbox @bind-Value="_confirmFinalStatus" /> Potwierdzam zakończenie obsługi zgłoszenia.</label>
+                        }
+                        <button type="submit">Zapisz status</button>
+                    </fieldset>
+                </EditForm>
+            }
+        </section>
+
+        <section class="card">
+            <h2>Przydział serwisanta</h2>
+            <p>Wybrano: <strong>@PersonName(_assignmentForm.TechnicianId)</strong></p>
+            @if (ticket.Status is "Closed" or "Rejected")
+            {
+                <p>Można usunąć obecny przydział. Nowego serwisanta można wskazać wyłącznie w zgłoszeniu, którego obsługa nie została zakończona.</p>
+            }
+            else if (_technicians is not null)
+            {
+                @if (_technicians.Items.Count == 0)
+                {
+                    <p>Na tej stronie nie ma dostępnych serwisantów. Sprawdź pozostałe strony listy.</p>
+                }
+                <ul class="ticket-technicians">
+                    @foreach (var technician in _technicians.Items)
+                    {
+                        <li @key="technician.UserId">
+                            <span>@technician.Name <small class="muted">@technician.Email</small></span>
+                            <button type="button" class="secondary"
+                                    disabled="@(WritesBlocked || _assignmentForm.TechnicianId == technician.UserId)"
+                                    @onclick="() => ChooseTechnician(technician)">
+                                Wybierz
+                            </button>
+                        </li>
+                    }
+                </ul>
+                <Pager Page="_technicians.Page" PageSize="HistoryPageSize" TotalCount="_technicians.TotalCount"
+                       Busy="Busy" OnPageChanged="ChangeTechnicianPageAsync" />
+            }
+            <button type="button" class="secondary" disabled="@WritesBlocked" @onclick="ClearAssignment">Bez przydziału</button>
+            <EditForm Model="_assignmentForm" OnValidSubmit="ChangeAssignmentAsync" FormName="admin-change-assignment">
+                <DataAnnotationsValidator /><ValidationSummary />
+                <fieldset disabled="@WritesBlocked">
+                    <label for="assignment-reason">Powód zmiany przydziału</label>
+                    <InputTextArea id="assignment-reason" rows="3" maxlength="1000" @bind-Value="_assignmentForm.Reason" />
+                    <button type="submit" disabled="@(_assignmentForm.TechnicianId == ticket.AssignedTechnicianId)">Zapisz przydział</button>
+                </fieldset>
+            </EditForm>
+        </section>
+    </div>
+
+    <section class="card">
+        <h2>Zdjęcia</h2>
+        @if (_photos.Count == 0)
+        {
+            <p>Brak zdjęć w zgłoszeniu.</p>
+        }
+        else
+        {
+            <div class="actions">
+                @foreach (var photo in _photos)
+                {
+                    var number = _photos.IndexOf(photo) + 1;
+                    <button type="button" class="secondary" disabled="@Busy" @onclick="() => ShowPhotoAsync(photo)">Zdjęcie @number</button>
+                }
+            </div>
+            <p class="muted">Zdjęcie zostanie pobrane po wybraniu. Jednocześnie wyświetlamy jeden podgląd.</p>
+        }
+        <img id="@_photoElementId" class="ticket-photo" hidden="@(!_photoVisible)" alt="Zdjęcie usterki" />
+    </section>
+
+    <section class="card">
+        <h2>Komentarze</h2>
+        @if (_comments is not null)
+        {
+            @if (_comments.Items.Count == 0)
+            {
+                <p>Brak komentarzy.</p>
+            }
+            @foreach (var comment in _comments.Items)
+            {
+                <article class="ticket-comment" @key="comment.Id">
+                    <p><strong>@comment.AuthorName</strong> · <UtcTime Value="comment.CreatedAtUtc" /></p>
+                    <div class="ticket-text">@comment.Content</div>
+                </article>
+            }
+            <Pager Page="_comments.Page" PageSize="HistoryPageSize" TotalCount="_comments.TotalCount"
+                   Busy="Busy" OnPageChanged="ChangeCommentPageAsync" />
+        }
+        <EditForm Model="_commentForm" OnValidSubmit="AddCommentAsync" FormName="admin-add-comment">
+            <DataAnnotationsValidator /><ValidationSummary />
+            <fieldset disabled="@WritesBlocked">
+                <label for="new-comment">Odpowiedź dla mieszkańca</label>
+                <InputTextArea id="new-comment" rows="4" maxlength="4000" @bind-Value="_commentForm.Content" />
+                <button type="submit">Dodaj komentarz</button>
+            </fieldset>
+        </EditForm>
+    </section>
+
+    <section class="card">
+        <h2>Historia statusów</h2>
+        @if (_statuses is not null)
+        {
+            <div class="table-scroll">
+                <table>
+                    <thead><tr><th>Data</th><th>Zmiana</th><th>Użytkownik</th><th>Powód</th></tr></thead>
+                    <tbody>
+                        @foreach (var entry in _statuses.Items)
+                        {
+                            <tr @key="entry.Id">
+                                <td><UtcTime Value="entry.ChangedAtUtc" /></td>
+                                <td>@(entry.FromStatus is null ? "Utworzenie" : TicketLabels.Status(entry.FromStatus)) → @TicketLabels.Status(entry.ToStatus)</td>
+                                <td class="ticket-identity">@PersonName(entry.ChangedByUserId)</td>
+                                <td class="ticket-text">@entry.Reason</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <Pager Page="_statuses.Page" PageSize="HistoryPageSize" TotalCount="_statuses.TotalCount"
+                   Busy="Busy" OnPageChanged="ChangeStatusPageAsync" />
+        }
+    </section>
+
+    <section class="card">
+        <h2>Historia przydziałów</h2>
+        @if (_assignments is not null)
+        {
+            @if (_assignments.Items.Count == 0)
+            {
+                <p>Brak zmian przydziału.</p>
+            }
+            else
+            {
+                <div class="table-scroll">
+                    <table>
+                        <thead><tr><th>Data</th><th>Poprzedni serwisant</th><th>Nowy serwisant</th><th>Zmienił</th><th>Powód</th></tr></thead>
+                        <tbody>
+                            @foreach (var entry in _assignments.Items)
+                            {
+                                <tr @key="entry.Id">
+                                    <td><UtcTime Value="entry.ChangedAtUtc" /></td>
+                                    <td class="ticket-identity">@PersonName(entry.PreviousTechnicianId)</td>
+                                    <td class="ticket-identity">@PersonName(entry.NewTechnicianId)</td>
+                                    <td class="ticket-identity">@PersonName(entry.ChangedByUserId)</td>
+                                    <td class="ticket-text">@entry.Reason</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            <Pager Page="_assignments.Page" PageSize="HistoryPageSize" TotalCount="_assignments.TotalCount"
+                   Busy="Busy" OnPageChanged="ChangeAssignmentPageAsync" />
+        }
+    </section>
+}
+else if (Unavailable)
+{
+    <p>Zgłoszenie jest niedostępne.</p>
+}
+else
+{
+    <p role="status">@(Busy ? "Ładowanie zgłoszenia…" : "Nie pobrano szczegółów. Użyj przycisku Odśwież zgłoszenie.")</p>
+}
+
+@code {
+    [Parameter] public Guid OrganizationId { get; set; }
+    [Parameter] public Guid TicketId { get; set; }
+    private const int HistoryPageSize = 10;
+    private TicketResponse? _ticket;
+    private BuildingResponse? _building;
+    private List<TicketPhotoResponse> _photos = [];
+    private PagedResponse<TicketCommentResponse>? _comments;
+    private PagedResponse<TicketStatusHistoryResponse>? _statuses;
+    private PagedResponse<TicketAssignmentHistoryResponse>? _assignments;
+    private PagedResponse<TicketAssigneeOptionResponse>? _technicians;
+    private readonly Dictionary<Guid, string> _names = new();
+    private ChangeTicketStatusRequest _statusForm = new();
+    private ChangeTicketAssignmentRequest _assignmentForm = new();
+    private CreateTicketCommentRequest _commentForm = new();
+    private bool _confirmFinalStatus;
+    private bool _needsReload = true;
+    private bool _photoVisible;
+    private readonly string _photoElementId = $"ticket-photo-{Guid.NewGuid():N}";
+    private bool WritesBlocked => Busy || Disposed || Unavailable || WriteUncertain || _needsReload || _ticket is null;
+
+    protected override Task OnInitializedAsync() => ReloadAsync();
+    private Task ReloadAsync() => RunAsync(LoadSnapshotAsync);
+
+    private async Task LoadSnapshotAsync(CancellationToken token)
+    {
+        _needsReload = true;
+        _ticket = null;
+        _photoVisible = false;
+        if (ManagedOrganization(OrganizationId) is null)
+        {
+            Unavailable = true; Error = "Nie masz dostępu do tej organizacji."; return;
+        }
+
+        var ticket = await Tickets.GetTicketAsync(OrganizationId, TicketId, token);
+        var building = await Properties.GetBuildingAsync(OrganizationId, ticket.BuildingId, token);
+        var photos = await Tickets.GetPhotosAsync(TicketId, token);
+        var comments = await LastPageAsync(page => Tickets.GetCommentsAsync(TicketId, page, HistoryPageSize, token));
+        var statuses = await LastPageAsync(page => Tickets.GetStatusHistoryAsync(TicketId, page, HistoryPageSize, token));
+        var assignments = await LastPageAsync(page => Tickets.GetAssignmentHistoryAsync(OrganizationId, TicketId, page, HistoryPageSize, token));
+        var technicians = await Tickets.GetTechniciansAsync(OrganizationId, 1, HistoryPageSize, token);
+        TicketAssigneeOptionResponse? currentTechnician = null;
+        if (ticket.AssignedTechnicianId is Guid currentId && !technicians.Items.Any(item => item.UserId == currentId))
+            currentTechnician = await Tickets.FindTechnicianAsync(OrganizationId, currentId, token);
+        if (Disposed) return;
+
+        _ticket = ticket;
+        _building = building;
+        _photos = photos;
+        _comments = comments;
+        _statuses = statuses;
+        _assignments = assignments;
+        _technicians = technicians;
+        _names.Clear();
+        RememberNames(technicians.Items);
+        if (currentTechnician is not null) _names[currentTechnician.UserId] = currentTechnician.Name;
+        _statusForm = new ChangeTicketStatusRequest
+        {
+            ExpectedVersion = ticket.Version,
+            Reason = _statusForm.Reason,
+            Status = TicketLabels.SuggestedTargets(ticket.Status).Contains(_statusForm.Status) ? _statusForm.Status : string.Empty
+        };
+        _assignmentForm = new ChangeTicketAssignmentRequest
+        {
+            ExpectedVersion = ticket.Version,
+            TechnicianId = ticket.AssignedTechnicianId,
+            Reason = _assignmentForm.Reason
+        };
+        _confirmFinalStatus = false;
+        _needsReload = false;
+        Unavailable = false;
+        MarkChecked();
+    }
+
+    private static async Task<PagedResponse<T>> LastPageAsync<T>(Func<int, Task<PagedResponse<T>>> get)
+    {
+        var first = await get(1);
+        var last = Math.Max(1, (int)Math.Ceiling(first.TotalCount / (double)HistoryPageSize));
+        return last == 1 ? first : await get(last);
+    }
+
+    private Task ChangeStatusAsync()
+    {
+        if (WritesBlocked) return Task.CompletedTask;
+        if ((_statusForm.Status is "Closed" or "Rejected") && !_confirmFinalStatus)
+        {
+            Error = "Potwierdź zakończenie obsługi zgłoszenia.";
+            return Task.CompletedTask;
+        }
+        return WriteAsync(async token =>
+        {
+            await Tickets.ChangeStatusAsync(OrganizationId, TicketId, _statusForm, token);
+            _statusForm.Reason = string.Empty;
+            _statusForm.Status = string.Empty;
+            Message = "Zapisano zmianę statusu.";
+            await LoadSnapshotAsync(token);
+        });
+    }
+
+    private Task ChangeAssignmentAsync()
+    {
+        if (WritesBlocked || _assignmentForm.TechnicianId == _ticket!.AssignedTechnicianId)
+            return Task.CompletedTask;
+        return WriteAsync(async token =>
+        {
+            await Tickets.ChangeAssignmentAsync(OrganizationId, TicketId, _assignmentForm, token);
+            _assignmentForm.Reason = string.Empty;
+            Message = "Zapisano zmianę przydziału.";
+            await LoadSnapshotAsync(token);
+        });
+    }
+
+    private Task AddCommentAsync()
+    {
+        if (WritesBlocked) return Task.CompletedTask;
+        return WriteAsync(async token =>
+        {
+            await Tickets.AddCommentAsync(TicketId, _commentForm, token);
+            _commentForm = new();
+            Message = "Dodano komentarz.";
+            await LoadSnapshotAsync(token);
+        });
+    }
+
+    private Task WriteAsync(Func<CancellationToken, Task> action) => RunAsync(async token =>
+    {
+        try { await action(token); }
+        catch (ApiRequestException exception) when (exception.StatusCode == HttpStatusCode.Conflict)
+        {
+            _needsReload = true;
+            Error = "Nie zapisano zmiany: stan zgłoszenia mógł się zmienić albo operacja jest niedozwolona. " +
+                    "Odśwież zgłoszenie, sprawdź dane i ponownie wybierz zmianę.";
+        }
+        catch (ApiWriteUncertainException)
+        {
+            _needsReload = true;
+            throw;
+        }
+    });
+
+    private void ChooseTechnician(TicketAssigneeOptionResponse technician)
+    {
+        if (WritesBlocked || _ticket!.Status is "Closed" or "Rejected") return;
+        _assignmentForm.TechnicianId = technician.UserId;
+        _names[technician.UserId] = technician.Name;
+    }
+
+    private void ClearAssignment()
+    {
+        if (!WritesBlocked) _assignmentForm.TechnicianId = null;
+    }
+
+    private void RememberNames(IEnumerable<TicketAssigneeOptionResponse> technicians)
+    {
+        foreach (var technician in technicians) _names[technician.UserId] = technician.Name;
+    }
+
+    private string PersonName(Guid? id)
+    {
+        if (id is null) return "Brak";
+        if (Session.User is { } user && user.Id == id)
+            return $"{user.FirstName} {user.LastName}";
+        return _names.TryGetValue(id.Value, out var name) ? name : id.Value.ToString("D");
+    }
+
+    private Task ChangeCommentPageAsync(int page) => RunAsync(async token =>
+    {
+        var result = await Tickets.GetCommentsAsync(TicketId, page, HistoryPageSize, token);
+        if (!Disposed) _comments = result;
+    });
+
+    private Task ChangeStatusPageAsync(int page) => RunAsync(async token =>
+    {
+        var result = await Tickets.GetStatusHistoryAsync(TicketId, page, HistoryPageSize, token);
+        if (!Disposed) _statuses = result;
+    });
+
+    private Task ChangeAssignmentPageAsync(int page) => RunAsync(async token =>
+    {
+        var result = await Tickets.GetAssignmentHistoryAsync(OrganizationId, TicketId, page, HistoryPageSize, token);
+        if (!Disposed) _assignments = result;
+    });
+
+    private Task ChangeTechnicianPageAsync(int page) => RunAsync(async token =>
+    {
+        var result = await Tickets.GetTechniciansAsync(OrganizationId, page, HistoryPageSize, token);
+        if (Disposed) return;
+        _technicians = result;
+        RememberNames(result.Items);
+    });
+
+    private Task ShowPhotoAsync(TicketPhotoResponse photo) => RunAsync(async token =>
+    {
+        _photoVisible = false;
+        var content = await Tickets.DownloadPhotoAsync(TicketId, photo.Id, token);
+        if (Disposed) return;
+        using var streamReference = new DotNetStreamReference(new MemoryStream(content.Bytes.ToArray()));
+        await using var module = await JS.InvokeAsync<IJSObjectReference>("import", token, "./ticketPhotos.js");
+        await module.InvokeVoidAsync("showPhoto", token, _photoElementId, streamReference, content.ContentType);
+        if (!Disposed) _photoVisible = true;
+    });
+}

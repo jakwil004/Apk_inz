@@ -1,0 +1,397 @@
+﻿@page "/organizations/{OrganizationId:guid}/members"
+@attribute [Authorize]
+@inherits AdminPageBase
+@inject AdminMembersClient Members
+
+<PageTitle>Członkowie organizacji - Usterki</PageTitle>
+
+<nav class="actions" aria-label="Organizacja">
+    <a href="@($"/organizations/{OrganizationId:D}")">Budynki organizacji</a>
+    <a href="@($"/organizations/{OrganizationId:D}/tickets")">Zgłoszenia</a>
+    <a href="@($"/organizations/{OrganizationId:D}/members/history")">Historia dostępu</a>
+</nav>
+<div class="heading">
+    <h1>Członkowie organizacji</h1>
+    <button type="button" class="secondary" disabled="@Busy" @onclick="ReloadAsync">Odśwież listę</button>
+</div>
+<p>@ManagedOrganization(OrganizationId)?.OrganizationName</p>
+
+<OperationMessages Error="@Error" Message="@Message" Uncertain="WriteUncertain"
+                   Checked="CheckedAfterUncertain" Busy="Busy" OnAllowWrite="UnlockWrites" />
+
+@if (!Unavailable && ManagedOrganization(OrganizationId) is not null)
+{
+    <section class="card">
+        <h2>Filtry</h2>
+        <EditForm Model="_filters" OnValidSubmit="ApplyAsync" FormName="admin-member-filters">
+            <DataAnnotationsValidator /><ValidationSummary />
+            <fieldset disabled="@Busy">
+                <div class="member-grid">
+                    <div>
+                        <label for="member-role">Rola</label>
+                        <InputSelect id="member-role" @bind-Value="_filters.Role">
+                            <option value="">Wszystkie role</option>
+                            @foreach (var roleValue in MemberPresentation.Roles)
+                            {
+                                <option value="@(roleValue)">@MemberPresentation.Role(roleValue)</option>
+                            }
+                        </InputSelect>
+                    </div>
+                    <div>
+                        <label for="member-active">Dostęp do organizacji</label>
+                        <InputSelect TValue="bool?" id="member-active" @bind-Value="_filters.IsActive">
+                            <option value="">Wszyscy</option>
+                            <option value="true">Aktywny</option>
+                            <option value="false">Zawieszony</option>
+                        </InputSelect>
+                    </div>
+                </div>
+                <div class="actions">
+                    <button type="submit">Zastosuj</button>
+                    <button type="button" class="secondary" @onclick="ResetAsync">Wyczyść filtry</button>
+                </div>
+            </fieldset>
+        </EditForm>
+    </section>
+
+    @if (_data is null)
+    {
+        <p role="status">@(Busy ? "Ładowanie członków…" : "Nie pobrano listy. Użyj przycisku Odśwież listę.")</p>
+    }
+    else
+    {
+        <p class="muted">Zawieszenie dostępu dotyczy tej organizacji. Stan konta dotyczy całej aplikacji.</p>
+        @if (_data.Items.Count == 0)
+        {
+            <p>Brak członków spełniających wybrane kryteria.</p>
+        }
+        else
+        {
+            <div class="table-scroll">
+                <table>
+                    <thead>
+                        <tr><th>Osoba</th><th>Rola</th><th>Dostęp</th><th>Konto</th><th>Dołączono</th><th>Operacje</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var member in _data.Items)
+                        {
+                            <tr @key="member.UserId">
+                                <td class="member-person">
+                                    <strong>@member.FirstName @member.LastName</strong>
+                                    <div>@member.Email</div>
+                                    @if (member.UserId == Session.User?.Id)
+                                    {
+                                        <small>Twoje konto</small>
+                                    }
+                                    <details><summary>Identyfikator konta</summary><span class="code">@member.UserId</span></details>
+                                </td>
+                                <td>@MemberPresentation.Role(member.Role)</td>
+                                <td>@MemberPresentation.Access(member.IsActive)</td>
+                                <td>@(member.IsAccountActive ? "Aktywne" : "Nieaktywne")</td>
+                                <td><UtcTime Value="member.JoinedAtUtc" /></td>
+                                <td>
+                                    <div class="member-actions">
+                                        <a href="@($"/organizations/{OrganizationId:D}/members/history?userId={member.UserId:D}")">Historia</a>
+                                        @if (CanChange(member))
+                                        {
+                                            <button type="button" class="secondary" disabled="@WriteBlocked"
+                                                    @onclick="() => SelectAccessChange(member)">
+                                                @(member.IsActive ? "Zawieś dostęp" : "Przywróć dostęp")
+                                            </button>
+                                        }
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+        <Pager Page="_applied.Page" PageSize="PageSize" TotalCount="_data.TotalCount"
+               Busy="Busy" OnPageChanged="ChangePageAsync" />
+    }
+
+    @if (_selected is { } selected)
+    {
+        <section class="card narrow" aria-labelledby="access-title">
+            <h2 id="access-title">@(_activate ? "Przywrócenie dostępu" : "Zawieszenie dostępu")</h2>
+            <p><strong>@selected.FirstName @selected.LastName</strong> · @selected.Email</p>
+            @if (_activate)
+            {
+                <p>
+                    Przywrócisz członkostwo w tej organizacji. Poprzednie przydziały zgłoszeń
+                    i unieważnione zaproszenia nie zostaną odtworzone.
+                </p>
+            }
+            else
+            {
+                <p>
+                    Ta osoba utraci dostęp do organizacji. Jej przydziały serwisanta zostaną usunięte,
+                    a wystawione przez nią niewykorzystane zaproszenia zostaną unieważnione.
+                </p>
+            }
+            <EditForm Model="_accessForm" OnValidSubmit="ChangeAccessAsync" FormName="admin-member-access" @key="_accessForm">
+                <DataAnnotationsValidator /><ValidationSummary />
+                <fieldset disabled="@WriteBlocked">
+                    <label for="member-access-reason">Powód zmiany</label>
+                    <InputTextArea id="member-access-reason" maxlength="1000" rows="3" @bind-Value="_accessForm.Reason" />
+                    <div class="actions">
+                        <button type="submit" class="@(_activate ? string.Empty : "danger")">
+                            @(_activate ? "Potwierdź przywrócenie" : "Potwierdź zawieszenie")
+                        </button>
+                        <button type="button" class="secondary" @onclick="CancelAccessChange">Anuluj</button>
+                    </div>
+                </fieldset>
+            </EditForm>
+        </section>
+    }
+
+    <div class="member-grid">
+        @if (ActorRole == "Owner")
+        {
+            <section class="card">
+                <h2>Dodaj zarządcę</h2>
+                <p>Osoba musi mieć już zarejestrowane, aktywne konto.</p>
+                <EditForm Model="_managerForm" OnValidSubmit="AddManagerAsync" FormName="admin-add-manager" @key="_managerForm">
+                    <DataAnnotationsValidator /><ValidationSummary />
+                    <fieldset disabled="@WriteBlocked">
+                        <label for="manager-email">E-mail konta</label>
+                        <InputText id="manager-email" type="email" maxlength="256" @bind-Value="_managerForm.Email" />
+                        <label for="manager-reason">Powód dodania</label>
+                        <InputTextArea id="manager-reason" maxlength="1000" rows="3" @bind-Value="_managerForm.Reason" />
+                        <button type="submit">Dodaj zarządcę</button>
+                    </fieldset>
+                </EditForm>
+            </section>
+        }
+
+        <section class="card">
+            <h2>Dodaj serwisanta</h2>
+            <p>Osoba musi mieć już zarejestrowane, aktywne konto.</p>
+            <EditForm Model="_technicianForm" OnValidSubmit="AddTechnicianAsync" FormName="admin-add-technician" @key="_technicianForm">
+                <DataAnnotationsValidator /><ValidationSummary />
+                <fieldset disabled="@WriteBlocked">
+                    <label for="technician-email">E-mail konta</label>
+                    <InputText id="technician-email" type="email" maxlength="256" @bind-Value="_technicianForm.Email" />
+                    <button type="submit">Dodaj serwisanta</button>
+                </fieldset>
+            </EditForm>
+        </section>
+    </div>
+    <p>
+        Mieszkańca dodasz przez zaproszenie z widoku lokalu.
+        Istniejącemu członkowi możesz zmienić dostęp. Te formularze nie zmieniają jego roli.
+    </p>
+}
+else
+{
+    <p>Nie masz dostępu do zarządzania członkami tej organizacji.</p>
+}
+
+@code {
+    [Parameter] public Guid OrganizationId { get; set; }
+    private const int PageSize = 20;
+    private MemberFiltersForm _filters = new();
+    private MemberListQuery _applied = new() { PageSize = PageSize };
+    private PagedResponse<OrganizationMemberResponse>? _data;
+    private AddManagerForm _managerForm = new();
+    private AddTechnicianForm _technicianForm = new();
+    private MemberAccessForm _accessForm = new();
+    private OrganizationMemberResponse? _selected;
+    private bool _activate;
+
+    private string? ActorRole => ManagedOrganization(OrganizationId)?.Role;
+    private bool WriteBlocked => Busy || WriteUncertain || Unavailable || _data is null;
+
+    protected override Task OnInitializedAsync() => ReloadAsync();
+
+    private bool CanChange(OrganizationMemberResponse member) =>
+        MemberPresentation.CanChangeAccess(ActorRole, Session.User?.Id ?? Guid.Empty, member);
+
+    private MemberListQuery FilterSnapshot(int page) => new()
+    {
+        Page = page,
+        PageSize = PageSize,
+        Role = _filters.Role,
+        IsActive = _filters.IsActive
+    };
+
+    private void SetPage(int page) => _applied = new MemberListQuery
+    {
+        Page = page,
+        PageSize = PageSize,
+        Role = _applied.Role,
+        IsActive = _applied.IsActive
+    };
+
+    private Task ApplyAsync()
+    {
+        if (Busy) return Task.CompletedTask;
+        _applied = FilterSnapshot(1);
+        return ReloadAsync();
+    }
+
+    private Task ResetAsync()
+    {
+        if (Busy) return Task.CompletedTask;
+        _filters = new();
+        return ApplyAsync();
+    }
+
+    private Task ChangePageAsync(int page)
+    {
+        if (Busy) return Task.CompletedTask;
+        SetPage(page);
+        return ReloadAsync();
+    }
+
+    private Task ReloadAsync() => RunAsync(async token =>
+    {
+        _selected = null;
+        _data = null;
+        await Session.RefreshProfileAsync(token);
+        if (ManagedOrganization(OrganizationId) is null)
+        {
+            Unavailable = true;
+            return;
+        }
+        await ReadMembersAsync(token);
+        if (!Disposed) MarkChecked();
+    });
+
+    private async Task ReadMembersAsync(CancellationToken token)
+    {
+        var result = await Members.GetMembersAsync(OrganizationId, _applied, token);
+        var lastPage = Math.Max(1, (int)Math.Ceiling(result.TotalCount / (double)PageSize));
+        if (_applied.Page > lastPage)
+        {
+            SetPage(lastPage);
+            result = await Members.GetMembersAsync(OrganizationId, _applied, token);
+        }
+        if (Disposed) return;
+        _data = result;
+        Unavailable = false;
+    }
+
+    private void SelectAccessChange(OrganizationMemberResponse member)
+    {
+        if (WriteBlocked || !CanChange(member)) return;
+        Error = Message = null;
+        _selected = member;
+        _activate = !member.IsActive;
+        _accessForm = new();
+    }
+
+    private void CancelAccessChange()
+    {
+        if (!Busy) _selected = null;
+    }
+
+    private void UnlockWrites()
+    {
+        AllowWriteAfterChecking();
+        if (!WriteUncertain) _selected = null;
+    }
+
+    private Task AddManagerAsync()
+    {
+        if (WriteBlocked || ActorRole != "Owner") return Task.CompletedTask;
+        var request = new AddManagerRequest { Email = _managerForm.Email, Reason = _managerForm.Reason };
+        return RunAsync(async token =>
+        {
+            try
+            {
+                var member = await Members.AddManagerAsync(OrganizationId, request, token);
+                if (Disposed) return;
+                _managerForm = new();
+                _selected = null;
+                Message = $"Dodano zarządcę: {member.FirstName} {member.LastName}.";
+            }
+            catch (ApiRequestException exception) when (IsAddFailure(exception))
+            {
+                ShowAddFailure(exception);
+                return;
+            }
+            await ShowAllMembersAsync(token);
+        });
+    }
+
+    private Task AddTechnicianAsync()
+    {
+        if (WriteBlocked) return Task.CompletedTask;
+        var email = _technicianForm.Email.Trim();
+        return RunAsync(async token =>
+        {
+            try
+            {
+                await Members.AddTechnicianAsync(OrganizationId, email, token);
+                if (Disposed) return;
+                _technicianForm = new();
+                _selected = null;
+                Message = $"Dodano serwisanta: {email}.";
+            }
+            catch (ApiRequestException exception) when (IsAddFailure(exception))
+            {
+                ShowAddFailure(exception);
+                return;
+            }
+            await ShowAllMembersAsync(token);
+        });
+    }
+
+    private Task ChangeAccessAsync()
+    {
+        if (WriteBlocked || _selected is not { } member || !CanChange(member))
+            return Task.CompletedTask;
+
+        var request = new ChangeMemberAccessRequest { IsActive = _activate, Reason = _accessForm.Reason };
+        return RunAsync(async token =>
+        {
+            MemberAccessChangeResponse result;
+            try
+            {
+                result = await Members.ChangeAccessAsync(OrganizationId, member.UserId, request, token);
+            }
+            catch (ApiRequestException exception) when (exception.StatusCode == HttpStatusCode.NotFound)
+            {
+                _selected = null;
+                Error = "Członkostwo nie jest już dostępne. Odśwież listę.";
+                return;
+            }
+            catch (ApiRequestException exception) when (exception.StatusCode == HttpStatusCode.Conflict)
+            {
+                _selected = null;
+                Error = "Nie zapisano zmiany. Konto może być nieaktywne lub dane zmieniły się podczas operacji. Odśwież listę.";
+                return;
+            }
+            if (Disposed) return;
+            _selected = null;
+            _accessForm = new();
+            Message = result.Changed
+                ? (result.IsActive ? "Przywrócono dostęp. " : "Zawieszono dostęp. ") +
+                  $"Usunięte przydziały zgłoszeń: {result.UnassignedTickets}. " +
+                  $"Unieważnione zaproszenia: {result.RevokedInvitations}."
+                : "Dostęp miał już wybrany stan. Nie wprowadzono kolejnej zmiany.";
+            _data = null;
+            await ReadMembersAsync(token);
+        });
+    }
+
+    private async Task ShowAllMembersAsync(CancellationToken token)
+    {
+        _filters = new();
+        _applied = FilterSnapshot(1);
+        _data = null;
+        await ReadMembersAsync(token);
+    }
+
+    private static bool IsAddFailure(ApiRequestException exception) =>
+        exception.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Conflict;
+
+    private void ShowAddFailure(ApiRequestException exception)
+    {
+        Error = exception.StatusCode == HttpStatusCode.NotFound
+            ? "Nie znaleziono aktywnego konta o podanym adresie e-mail. Osoba musi najpierw się zarejestrować."
+            : "Konto ma już członkostwo albo zostało dodane równocześnie. Odśwież listę; użyj zmiany dostępu, aby wznowić zawieszone członkostwo.";
+    }
+}

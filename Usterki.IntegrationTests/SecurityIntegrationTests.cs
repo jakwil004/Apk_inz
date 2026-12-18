@@ -2127,6 +2127,77 @@ public partial class SecurityIntegrationTests : IDisposable
         Assert.DoesNotContain(profile.Organizations,
             item => item.OrganizationId == created.OrganizationId);
     }
+    [Fact]
+    public async Task TicketAssignees_RequireAuthentication()
+    {
+        _client.DefaultRequestHeaders.Authorization = null;
+        using var response = await _client.GetAsync(
+            $"/api/organizations/{Guid.NewGuid():D}/ticket-assignees");
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task TicketAssignees_OwnerGetsEmptyPage_NotOwnerAsTechnician()
+    {
+        var owner = await CreateOwnerForAssigneeTestsAsync();
+        UseToken(owner.Auth.AccessToken);
+        using var response = await _client.GetAsync(
+            $"/api/organizations/{owner.OrganizationId:D}/ticket-assignees?Page=1&PageSize=10");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await ReadAsync<PagedResponse<TicketAssigneeOptionResponse>>(response);
+        Assert.Equal(0, page.TotalCount);
+        Assert.Empty(page.Items);
+        Assert.Equal(1, page.Page);
+        Assert.Equal(10, page.PageSize);
+    }
+
+    [Fact]
+    public async Task TicketAssignees_AnotherOwnerCannotReadOrganization()
+    {
+        var ownerA = await CreateOwnerForAssigneeTestsAsync();
+        var ownerB = await CreateOwnerForAssigneeTestsAsync();
+        UseToken(ownerB.Auth.AccessToken);
+        using var response = await _client.GetAsync(
+            $"/api/organizations/{ownerA.OrganizationId:D}/ticket-assignees");
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("Page=0")]
+    [InlineData("PageSize=101")]
+    [InlineData("UserId=00000000-0000-0000-0000-000000000000")]
+    public async Task TicketAssignees_RejectInvalidQuery(string query)
+    {
+        var owner = await CreateOwnerForAssigneeTestsAsync();
+        UseToken(owner.Auth.AccessToken);
+        using var response = await _client.GetAsync(
+            $"/api/organizations/{owner.OrganizationId:D}/ticket-assignees?{query}");
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    private async Task<(Guid OrganizationId, AuthResponse Auth)> CreateOwnerForAssigneeTestsAsync()
+    {
+        _client.DefaultRequestHeaders.Authorization = null;
+        var email = $"assignees-{Guid.NewGuid():N}@example.test";
+        const string password = "TestPassword123!";
+        using var registration = await _client.PostAsJsonAsync("/api/auth/register-owner",
+            new RegisterOwnerRequest
+            {
+                FirstName = "Anna",
+                LastName = "Testowa",
+                Email = email,
+                Password = password,
+                OrganizationName = "Test wyboru serwisanta"
+            });
+        Assert.Equal(HttpStatusCode.Created, registration.StatusCode);
+        var created = await ReadAsync<RegisterOwnerResponse>(registration);
+        using var login = await _client.PostAsJsonAsync("/api/auth/login",
+            new LoginRequest { Email = email, Password = password });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        var auth = await ReadAsync<AuthResponse>(login);
+        return (created.OrganizationId, auth);
+    }
+
 
     private async Task<TestOwner> RegisterAndLoginAsync()
     {
