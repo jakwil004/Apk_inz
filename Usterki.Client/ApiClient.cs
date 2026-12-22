@@ -55,6 +55,21 @@ public sealed class ApiClient
             isWrite: true, cancellationToken: cancellationToken);
     }
 
+    
+    public Task PatchNoContentAsync(string path, CancellationToken cancellationToken = default)
+    {
+        return SendAsync<bool>(HttpMethod.Patch, path,
+            contentFactory: null,
+            readResponse: static (response, _) =>
+            {
+                if (response.StatusCode != HttpStatusCode.NoContent)
+                    throw new InvalidDataException("API nie potwierdziło operacji odpowiedzią 204.");
+                return Task.FromResult(true);
+            },
+            isWrite: true, cancellationToken: cancellationToken);
+    }
+
+    
     public Task DeleteAsync(string path, CancellationToken cancellationToken = default)
     {
         return SendAsync<bool>(HttpMethod.Delete, path,

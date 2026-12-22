@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1071503319395",
+    "project_id": "usterkiinz",
+    "storage_bucket": "usterkiinz.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1071503319395:android:904de8435d4d8ee7037356",
+        "android_client_info": {
+          "package_name": "com.companyname.usterki.mobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAI2VUziIv_vxc0VYc0w9EcJHt6fqjqrDE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

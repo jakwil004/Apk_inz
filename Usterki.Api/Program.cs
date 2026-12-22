@@ -22,6 +22,7 @@ using FirebaseAdmin.Messaging;
 using Google.Apis.Auth.OAuth2;
 using Usterki.Api.BackgroundServices;
 using Usterki.Api.Exports;
+using Usterki.Api.Emails;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -397,6 +398,9 @@ builder.Services.AddScoped<TicketExportReader>();
 
 QuestPDF.Settings.License =
     QuestPDF.Infrastructure.LicenseType.Community;
+
+builder.Services.AddInvitationEmails(builder.Configuration, builder.Environment);
+builder.Services.AddFirebaseDelivery(builder.Configuration);
 
 var app = builder.Build();
 

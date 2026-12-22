@@ -1,4 +1,6 @@
 ﻿using System.IdentityModel.Tokens.Jwt;
+using Usterki.Api.Emails;
+using Microsoft.Extensions.Options;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
@@ -24,19 +26,22 @@ public sealed class ResidentInvitationsController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly UserManager<ApplicationUser> _userManager;
+    private readonly InvitationEmailQueue _emails;
 
     public ResidentInvitationsController(
         AppDbContext db,
-        UserManager<ApplicationUser> userManager)
+        UserManager<ApplicationUser> userManager, InvitationEmailQueue emails)
     {
         _db = db;
         _userManager = userManager;
+        _emails = emails;
     }
 
     [HttpPost(
         "organizations/{organizationId:guid}/buildings/{buildingId:guid}" +
         "/units/{unitId:guid}/invitations")]
     [Authorize(Policy = AuthorizationPolicies.ManageProperties)]
+    [EnableRateLimiting("auth")]
     public async Task<ActionResult<ResidentInvitationResponse>> Create(
         Guid organizationId,
         Guid buildingId,
@@ -59,6 +64,13 @@ public sealed class ResidentInvitationsController : ControllerBase
         if (!Guid.TryParse(subject, out var userId))
             return Unauthorized();
 
+        await using var transaction = await OrganizationWriteLock.BeginAsync(_db, organizationId, cancellationToken);
+        var canManage = await _db.OrganizationMemberships.AnyAsync(x =>
+            x.OrganizationId == organizationId && x.UserId == userId && x.IsActive &&
+            (x.Role == OrganizationRole.Owner || x.Role == OrganizationRole.Manager) &&
+            _db.Users.Any(u => u.Id == userId && u.IsActive), cancellationToken);
+        if (!canManage) return Forbid();
+
         var email = request.Email.Trim();
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(64));
 
@@ -73,7 +85,10 @@ public sealed class ResidentInvitationsController : ControllerBase
         };
 
         _db.ResidentInvitations.Add(invitation);
+        _emails.Stage(invitation, token);
+
         await _db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
 
         Response.Headers["Cache-Control"] = "no-store";
 
@@ -159,6 +174,7 @@ public sealed class ResidentInvitationsController : ControllerBase
         {
             return InvalidInvitation();
         }
+
 
         await using var transaction = await OrganizationWriteLock.BeginAsync(
             _db,
@@ -281,6 +297,21 @@ public sealed class ResidentInvitationsController : ControllerBase
         return Ok(new AcceptedResidentInvitationResponse(
             invitation.OrganizationId,
             invitation.UnitId));
+    }
+
+
+    [HttpGet("organizations/{organizationId:guid}/invitations/{invitationId:guid}/email-status")]
+    [Authorize(Policy = AuthorizationPolicies.ManageProperties)]
+    public async Task<IActionResult> EmailStatus(Guid organizationId, Guid invitationId,
+        [FromServices] IOptions<InvitationEmailOptions> options, CancellationToken cancellationToken)
+    {
+        Response.Headers["Cache-Control"] = "no-store";
+        var job = await _db.Set<ResidentInvitationEmail>().AsNoTracking()
+            .Where(x => x.InvitationId == invitationId &&
+                x.Invitation.Unit.Building.OrganizationId == organizationId)
+            .Select(x => new { x.State, x.Attempts, x.SentAtUtc }).SingleOrDefaultAsync(cancellationToken);
+        return job is null ? NotFound() : Ok(new InvitationEmailStatusResponse(
+            job.State, job.Attempts, job.SentAtUtc, options.Value.Enabled));
     }
 
     private BadRequestObjectResult InvalidInvitation()

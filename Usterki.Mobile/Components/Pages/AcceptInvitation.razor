@@ -8,6 +8,7 @@
 @using Usterki.Client.Residents
 @using Usterki.Contracts.Residents
 @inject ResidentInvitationsClient Invitations
+@inject Usterki.Mobile.Services.PendingInvitationStore Pending
 @inject AuthSession Session
 @inject NavigationManager Navigation
 
@@ -80,6 +81,9 @@ else
             <button type="submit" class="btn btn-primary">
                 @(_busy ? "Przyjmowanie zaproszenia…" : "Przyjmij zaproszenie")
             </button>
+            <button type="button" class="btn btn-outline-secondary ms-2" @onclick="ClearPending">
+                Wyczyść oczekujący kod
+            </button>
         </fieldset>
     </EditForm>
 }
@@ -95,6 +99,20 @@ else
     private bool _profileNeedsRefresh;
     private bool _disposed;
     private string? _error;
+
+    [SupplyParameterFromQuery(Name = "open")] public string? OpenRequest { get; set; }
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            var token = await Pending.ReadAsync();
+            if (!_busy && token is not null && token != _form.Token)
+            {
+                _form.Token = token; _accepted = null; _uncertain = false; _error = null;
+            }
+        }
+        catch (Exception) { _error = "Nie udało się odczytać zaproszenia. Wklej kod z e-maila."; }
+    }
 
     private async Task AcceptAsync()
     {
@@ -113,6 +131,7 @@ else
 
 
             _accepted = result;
+            Pending.Clear();
             _form.Token = string.Empty;
             _profileNeedsRefresh = true;
 
@@ -198,6 +217,12 @@ else
 
         if (!_disposed)
             _profileNeedsRefresh = false;
+    }
+
+    private void ClearPending()
+    {
+        if (_busy) return;
+        Pending.Clear(); _form.Token = string.Empty; _error = null;
     }
 
     private void ReturnToForm()

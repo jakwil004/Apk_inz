@@ -1,0 +1,50 @@
+﻿@page "/notifications/open/{NotificationId:guid}"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@implements IDisposable
+@using Usterki.Client
+@using Usterki.Client.Notifications
+@using Usterki.Client.Tickets
+@inject NotificationsClient Notifications
+@inject TicketsClient Tickets
+@inject AuthSession Session
+@inject NavigationManager Navigation
+
+<h1>Otwieranie powiadomienia</h1>
+@if (_error is null)
+{
+    <p role="status">Pobieranie zgłoszenia…</p>
+}
+else
+{
+
+    <p role="alert">@_error</p><a href="/notifications">Wróć do powiadomień</a>
+}
+
+@code {
+    [Parameter] public Guid NotificationId { get; set; }
+    private readonly CancellationTokenSource _stop = new();
+    private string? _error;
+    private bool _disposed;
+    protected override async Task OnParametersSetAsync()
+    {
+        var id = NotificationId;
+        try
+        {
+            var notification = await Notifications.GetByIdAsync(id, _stop.Token);
+            var ticket = await Tickets.GetByIdAsync(notification.TicketId, _stop.Token);
+            if (_disposed || id != NotificationId) return;
+            await Notifications.MarkAsReadAsync(id, _stop.Token);
+            if (_disposed || id != NotificationId) return;
+            var user = Session.User;
+            var technician = ticket.AssignedTechnicianId == user?.Id &&
+                user?.Organizations.Any(x => x.OrganizationId == ticket.OrganizationId && x.Role == "Technician") == true;
+            Navigation.NavigateTo(technician ? $"/assigned-tickets/{ticket.Id:D}" : $"/tickets/{ticket.Id:D}", replace: true);
+        }
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (SessionExpiredException) { if (!_disposed) Navigation.NavigateTo("/login"); }
+        catch (ApiRequestException e) when ((int)e.StatusCode is 403 or 404)
+        { if (!_disposed) _error = "Powiadomienie lub zgłoszenie nie jest już dostępne dla tego konta."; }
+        catch (Exception) { if (!_disposed) _error = "Nie udało się otworzyć wiadomości. Wróć do listy i spróbuj ponownie."; }
+    }
+    public void Dispose() { _disposed = true; _stop.Cancel(); _stop.Dispose(); }
+}

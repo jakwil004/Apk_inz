@@ -1,0 +1,94 @@
+﻿@implements IDisposable
+@using Usterki.Client
+@using Usterki.Mobile.Services
+@inject AuthSession Session
+@inject MobilePushCoordinator Push
+@inject PendingInvitationStore Pending
+@inject NavigationManager Navigation
+
+@if (_error is not null)
+{
+    <p role="alert" class="alert alert-warning">@_error</p>
+}
+
+@code {
+    private bool _disposed, _running, _again, _invitationShown;
+    private Guid? _lastUser;
+    private string? _error;
+    private readonly CancellationTokenSource _stop = new();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        Session.Changed += SessionChanged;
+        ExternalOpenRequests.Changed += Incoming;
+        try { await Session.RestoreAsync(); }
+        catch (Exception) { _error = "Nie udało się przywrócić sesji. Sprawdź połączenie z API."; }
+        await PumpAsync();
+        _ = TickAsync();
+    }
+    private void SessionChanged()
+    {
+        Push.SessionChanged();
+        Incoming();
+    }
+    private void Incoming()
+    {
+        if (!_disposed) _ = InvokeAsync(PumpAsync);
+    }
+    private async Task TickAsync()
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
+            while (await timer.WaitForNextTickAsync(_stop.Token)) await InvokeAsync(PumpAsync);
+        }
+        catch (OperationCanceledException) when (_disposed) { }
+    }
+    private async Task PumpAsync()
+    {
+        if (_disposed) return;
+        if (_running) { _again = true; return; }
+        _running = true;
+        try
+        {
+            do
+            {
+                _again = false;
+                var incoming = ExternalOpenRequests.TakeInvitation();
+                if (incoming is not null)
+                {
+                    await Pending.SaveAsync(incoming);
+                    _invitationShown = false;
+                }
+                var user = Session.User?.Id;
+                if (_lastUser != user) { _lastUser = user; _invitationShown = false; }
+                if (await Pending.ReadAsync() is not null && !_invitationShown)
+                {
+                    _invitationShown = true;
+                    Navigation.NavigateTo(user is null ? "/login" : "/invitations/accept?open=" + Guid.NewGuid().ToString("N"));
+                }
+                if (user is not null && ExternalOpenRequests.TakeNotification() is Guid id)
+                    Navigation.NavigateTo($"/notifications/open/{id:D}");
+                await Push.SynchronizeAsync();
+            } while (_again && !_disposed);
+        }
+        catch (Exception)
+        {
+            _error = "Nie udało się otworzyć oczekującej wiadomości. Możesz wkleić kod zaproszenia ręcznie lub otworzyć listę powiadomień.";
+        }
+        finally
+        {
+            _running = false;
+            if (!_disposed) StateHasChanged();
+        }
+    }
+    public void Dispose()
+    {
+        _disposed = true;
+        Session.Changed -= SessionChanged;
+        ExternalOpenRequests.Changed -= Incoming;
+        _stop.Cancel();
+        _stop.Dispose();
+    }
+}

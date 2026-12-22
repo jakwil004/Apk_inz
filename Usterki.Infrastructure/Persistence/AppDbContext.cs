@@ -37,7 +37,7 @@ public class AppDbContext : IdentityUserContext<ApplicationUser, Guid>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
-
+        modelBuilder.ConfigureInvitationEmails();
         modelBuilder.Entity<ApplicationUser>(entity =>
         {
             entity.Property(x => x.FirstName)
@@ -569,4 +569,5 @@ public class AppDbContext : IdentityUserContext<ApplicationUser, Guid>
                 .OnDelete(DeleteBehavior.Restrict);
         });
     }
+
 }

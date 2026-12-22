@@ -1,0 +1,28 @@
+﻿<!doctype html>
+<html lang="pl">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>Zaproszenie — Usterki</title>
+    <link rel="stylesheet" href="invite.css">
+    <script src="invite.js" defer></script>
+</head>
+<body>
+    <main>
+        <h1>Zaproszenie do aplikacji Usterki</h1>
+        <p id="status" role="status">Odczytywanie zaproszenia…</p>
+        <section id="details" hidden>
+            <p>Otwórz zainstalowaną aplikację na Androidzie. Zaloguj się lub utwórz konto na adres e-mail, na który otrzymano zaproszenie.</p>
+            <p><a id="open">Otwórz w aplikacji Usterki</a></p>
+            <p>Jeśli aplikacja nie otwiera się, uruchom ją ręcznie i wybierz „Mam kod zaproszenia”.</p>
+            <label for="token">Kod zaproszenia</label>
+            <textarea id="token" rows="4" readonly spellcheck="false"></textarea>
+            <button id="copy" type="button">Kopiuj kod</button>
+            <p>Przyjęcie nastąpi dopiero po naciśnięciu przycisku w aplikacji. Jeśli nie masz aplikacji, poproś właściciela o wersję instalacyjną.</p>
+        </section>
+        <noscript>Włącz JavaScript albo skopiuj kod bezpośrednio z e-maila.</noscript>
+    </main>
+</body>
+</html>

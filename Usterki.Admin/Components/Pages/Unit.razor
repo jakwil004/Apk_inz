@@ -3,8 +3,10 @@
 @inherits AdminPageBase
 @inject AdminPropertiesClient Properties
 @inject IJSRuntime JS
+@inject ApiClient Api
+@using Usterki.Contracts.Residents
 
-<PageTitle>Lokal i zaproszenie - Usterki</PageTitle>
+<PageTitle>Lokal i zaproszenie — Usterki</PageTitle>
 <p><a href="@($"/organizations/{OrganizationId:D}/buildings/{BuildingId:D}")">Wróć do lokali</a></p>
 <div class="heading">
     <h1>Lokal @(_unit?.Number ?? "")</h1>
@@ -25,7 +27,10 @@
             <h2>Zaproszenie gotowe</h2>
             <p>Adresat: <strong>@invitation.Email</strong></p>
             <p>Ważne do: <UtcTime Value="invitation.ExpiresAtUtc" /></p>
-            <p>Przekaż kod adresatowi. W aplikacji mobilnej wybierze „Mam kod zaproszenia”.</p>
+            <p>Zaproszenie zapisano razem ze zleceniem wysłania e-maila.</p>
+            <p role="status">@EmailStatusText</p>
+            <button type="button" class="secondary" disabled="@Busy" @onclick="RefreshEmailStatusAsync">Sprawdź wysyłkę e-maila</button>
+            <p>Kod poniżej pozostaje dostępny do ręcznego przekazania.</p>
             <label for="invitation-code">Kod zaproszenia</label>
             <textarea id="invitation-code" class="code" rows="4" readonly>@invitation.Token</textarea>
             <div class="actions">
@@ -75,6 +80,24 @@ else if (Busy)
     private UnitResponse? _unit;
     private CreateResidentInvitationRequest _form = new();
     private ResidentInvitationResponse? _invitation;
+    private InvitationEmailStatusResponse? _emailStatus;
+    private string EmailStatusText => _emailStatus is null ? "Sprawdź stan kolejki przyciskiem." :
+        _emailStatus.State switch
+        {
+            "Sent" => "Serwer SMTP przyjął wiadomość. Dostarczenie do skrzynki może potrwać; sprawdź też spam.",
+            "Failed" => "Nie udało się wysłać po ponowieniach. Sprawdź konfigurację SMTP i wystaw nowe zaproszenie.",
+            "Cancelled" => "Wysyłkę anulowano: zaproszenie wygasło, zostało cofnięte albo przyjęte.",
+            _ => _emailStatus.SenderEnabled ? "Wiadomość oczekuje w kolejce lub na ponowienie." : "Wysyłka jest wyłączona w konfiguracji API."
+        };
+
+    private Task RefreshEmailStatusAsync() => RunAsync(async token =>
+    {
+        var current = _invitation;
+        if (current is null) return;
+        var status = await Api.GetAsync<InvitationEmailStatusResponse>(
+            $"api/organizations/{OrganizationId:D}/invitations/{current.Id:D}/email-status", token);
+        if (!Disposed && _invitation?.Id == current.Id) _emailStatus = status;
+    });
 
     protected override Task OnInitializedAsync() => ReloadAsync();
 
@@ -101,7 +124,8 @@ else if (Busy)
                 OrganizationId, BuildingId, UnitId, _form, token);
             if (Disposed) return;
             _invitation = result;
-            Message = "Utworzono zaproszenie. Przekaż kod mieszkańcowi.";
+            Message = "Utworzono zaproszenie i dodano e-mail do kolejki.";
+            _emailStatus = null;
         });
     }
 
@@ -144,6 +168,7 @@ else if (Busy)
     {
         if (Busy) return;
         _invitation = null;
+        _emailStatus = null;
         _form = new();
         WriteUncertain = false;
         Error = Message = null;

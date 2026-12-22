@@ -1,0 +1,90 @@
+﻿@page "/notifications"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@implements IDisposable
+@using Usterki.Client
+@using Usterki.Client.Notifications
+@using Usterki.Contracts.Notifications
+@using Usterki.Contracts.Properties
+@inject NotificationsClient Client
+@inject Usterki.Mobile.Services.MobilePushCoordinator Push
+@inject NavigationManager Navigation
+
+<h1>Powiadomienia</h1>
+<p>Nieprzeczytane: @_unread</p>
+@if (_error is not null)
+{
+    <p class="alert alert-danger" role="alert">@_error</p>
+}
+@if (Push.Supported)
+{
+    <button class="btn btn-outline-primary me-2" disabled="@_busy" @onclick="EnableAsync">Włącz / ponów rejestrację push</button>
+    <button class="btn btn-outline-secondary" disabled="@_busy" @onclick="DisableAsync">Wyłącz push</button>
+    <p role="status">@Push.Notice</p>
+}
+<p>
+    <label><input type="checkbox" @bind="_unreadOnly" disabled="@_busy" /> Tylko nieprzeczytane</label>
+    <button class="btn btn-primary ms-2" disabled="@_busy" @onclick="ReloadAsync">Odśwież</button>
+</p>
+@if (_page is not null)
+{
+    @if (_page.Items.Count == 0)
+    {
+        <p>Brak powiadomień.</p>
+    }
+    <ul class="list-group">
+        @foreach (var item in _page.Items)
+        {
+            <li class="list-group-item" @key="item.Id">
+                <a href="@($"/notifications/open/{item.Id:D}")">@item.Message</a>
+                <div>@item.CreatedAtUtc.ToLocalTime().ToString("g") · @(item.ReadAtUtc is null ? "Nieprzeczytane" : "Przeczytane")</div>
+            </li>
+        }
+    </ul>
+    <p class="mt-3">
+        <button disabled="@(_busy || _number <= 1)" @onclick="PreviousAsync">Poprzednia</button>
+        Strona @_number
+        <button disabled="@(_busy || (long)_number * 20 >= _page.TotalCount)" @onclick="NextAsync">Następna</button>
+    </p>
+}
+<a href="/">Moje konto</a>
+
+@code {
+    private readonly CancellationTokenSource _stop = new();
+    private PagedResponse<NotificationResponse>? _page;
+    private bool _busy, _unreadOnly, _disposed;
+    private int _number = 1, _unread;
+    private string? _error;
+    protected override Task OnInitializedAsync() => LoadAsync();
+    private Task ReloadAsync() { _number = 1; return LoadAsync(); }
+    private Task PreviousAsync() { _number--; return LoadAsync(); }
+    private Task NextAsync() { _number++; return LoadAsync(); }
+    private async Task LoadAsync()
+    {
+        if (_busy || _disposed) return;
+        _busy = true; _error = null;
+        try
+        {
+            var page = await Client.GetMineAsync(_number, 20, _unreadOnly, _stop.Token);
+            var count = await Client.GetUnreadCountAsync(_stop.Token);
+            if (!_disposed) { _page = page; _unread = count; }
+        }
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (SessionExpiredException) { if (!_disposed) Navigation.NavigateTo("/login"); }
+        catch (Exception) { if (!_disposed) _error = "Nie udało się pobrać powiadomień."; }
+        finally { if (!_disposed) _busy = false; }
+    }
+    private async Task EnableAsync()
+    {
+        _busy = true;
+        try { await Push.EnableAsync(); }
+        catch (Exception) { _error = "Nie udało się włączyć powiadomień."; }
+        finally { _busy = false; }
+    }
+    private async Task DisableAsync()
+    {
+        _busy = true;
+        try { await Push.DisableAsync(); }
+        finally { _busy = false; }
+    }
+    public void Dispose() { _disposed = true; _stop.Cancel(); _stop.Dispose(); }
+}
