@@ -6,7 +6,6 @@ Projekt i implementacja aplikacji mobilnej i panelu administracyjnego do zgłasz
 
 Design and implementation of a mobile application and an administrative panel for reporting and managing faults in buildings.
 
-> Projekt w trakcie implementacji panelu administracyjnego około 90% gotowości całego projektu.
 
 ## Cel projektu
 Celem jest zaprojektowanie i implementacja aplikacji mobilnej i panelu administracyjnego wspierających oraz upraszczających proces zgłaszania i obsługi usterek występujących w budynkach.
