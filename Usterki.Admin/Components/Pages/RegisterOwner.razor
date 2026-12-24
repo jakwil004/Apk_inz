@@ -2,8 +2,8 @@
 @inherits AdminPageBase
 @inject RegistrationClient Registration
 
-<PageTitle>Konto właściciela - Usterki</PageTitle>
-<section class="card narrow">
+<PageTitle>Konto właściciela — Usterki</PageTitle>
+<section class="card u-form-card">
     <h1>Załóż konto właściciela</h1>
     <OperationMessages Error="@Error" />
     @if (_created)
@@ -62,8 +62,10 @@
             {
                 await Registration.RegisterOwnerAsync(new RegisterOwnerRequest
                 {
-                    FirstName = _form.FirstName, LastName = _form.LastName,
-                    Email = _form.Email, Password = _form.Password,
+                    FirstName = _form.FirstName,
+                    LastName = _form.LastName,
+                    Email = _form.Email,
+                    Password = _form.Password,
                     OrganizationName = _form.OrganizationName
                 }, token);
                 if (!Disposed)

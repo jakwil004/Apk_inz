@@ -10,4 +10,5 @@
   <Project Path="Usterki.Mobile/Usterki.Mobile.csproj">
     <Deploy Solution="Debug|*" />
   </Project>
+  <Project Path="Usterki.Ui/Usterki.Ui.csproj" Id="678dbc1a-caf8-4733-9dd2-0ec47cb2129e" />
 </Solution>

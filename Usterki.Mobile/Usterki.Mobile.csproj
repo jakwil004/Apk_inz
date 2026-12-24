@@ -53,5 +53,6 @@
 	<ItemGroup>
 		<ProjectReference Include="..\Usterki.Client\Usterki.Client.csproj" />
 		<ProjectReference Include="..\Usterki.Contracts\Usterki.Contracts.csproj" />
+		<ProjectReference Include="..\Usterki.Ui\Usterki.Ui.csproj" />
 	</ItemGroup>
 </Project>

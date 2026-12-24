@@ -1,0 +1,47 @@
+﻿@using Usterki.Ui.Components
+
+@if (SignedIn)
+{
+    <a class="u-nav-link @(Path == "/" ? "active" : null)" href="/" aria-current="@(Path == "/" ? "page" : null)"><UiIcon Name="home" /><span>Organizacje</span></a>
+    @if (OrganizationId is Guid id)
+    {
+        <span class="u-nav-label">Wybrana organizacja</span>
+        @foreach (var link in Links(id))
+        {
+            <a class="u-nav-link @(IsActive(link.Key, id) ? "active" : null)" href="@link.Href"
+               aria-current="@(IsActive(link.Key, id) ? "page" : null)"><UiIcon Name="@link.Icon" /><span>@link.Label</span></a>
+        }
+    }
+}
+else
+{
+    <a class="u-nav-link @(Path == "/login" ? "active" : null)" href="/login" aria-current="@(Path == "/login" ? "page" : null)"><UiIcon Name="user" /><span>Zaloguj się</span></a>
+    <a class="u-nav-link @(Path == "/register-owner" ? "active" : null)" href="/register-owner" aria-current="@(Path == "/register-owner" ? "page" : null)"><UiIcon Name="plus" /><span>Załóż organizację</span></a>
+}
+
+@code {
+    [Parameter] public bool SignedIn { get; set; }
+    [Parameter] public Guid? OrganizationId { get; set; }
+    [Parameter] public string Path { get; set; } = "/";
+    private static IEnumerable<(string Key, string Href, string Label, string Icon)> Links(Guid id)
+    {
+        var root = $"/organizations/{id:D}";
+        yield return ("properties", root, "Budynki i lokale", "home");
+        yield return ("tickets", root + "/tickets", "Zgłoszenia", "tickets");
+        yield return ("members", root + "/members", "Członkowie", "people");
+        yield return ("history", root + "/members/history", "Historia dostępu", "history");
+    }
+    private bool IsActive(string key, Guid id)
+    {
+        var root = $"/organizations/{id:D}";
+        bool At(string suffix) => Path.Equals(root + suffix, StringComparison.OrdinalIgnoreCase) || Path.StartsWith(root + suffix + "/", StringComparison.OrdinalIgnoreCase);
+        return key switch
+        {
+            "properties" => Path.Equals(root, StringComparison.OrdinalIgnoreCase) || At("/buildings"),
+            "tickets" => At("/tickets"),
+            "members" => At("/members") && !At("/members/history"),
+            "history" => At("/members/history"),
+            _ => false
+        };
+    }
+}

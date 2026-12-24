@@ -12,83 +12,88 @@
 @inject AuthSession Session
 @inject NavigationManager Navigation
 
-<h1>Dołącz do lokalu</h1>
-<p>Przyjmujesz zaproszenie jako <strong>@Session.User?.Email</strong>.</p>
+<section class="u-card u-form-card">
+    <p class="u-eyebrow">Zaproszenie</p>
+    <h1>Dołącz do organizacji</h1>
+    <p>Przyjmujesz zaproszenie jako <strong>@Session.User?.Email</strong>.</p>
 
-@if (_error is not null)
-{
-    <div class="alert alert-danger" role="alert">@_error</div>
-}
-
-@if (_accepted is not null)
-{
-    <div class="alert alert-success" role="status">
-        Zaproszenie zostało przyjęte. Masz dostęp do przypisanego lokalu.
-    </div>
-
-    @if (_profileNeedsRefresh)
+    @if (_error is not null)
     {
-        <p>Odśwież profil, aby zobaczyć aktualne członkostwo.</p>
-        <button type="button" class="btn btn-primary"
+        <div class="alert alert-danger" role="alert">@_error</div>
+    }
+
+    @if (_accepted is not null)
+    {
+        <div class="alert alert-success" role="status">
+            Zaproszenie zostało przyjęte. Masz dostęp do przypisanego lokalu.
+        </div>
+
+        @if (_profileNeedsRefresh)
+        {
+            <p>Odśwież profil, aby zobaczyć aktualne członkostwo.</p>
+            <button type="button" class="btn btn-primary"
+                    disabled="@_busy" @onclick="RefreshProfileAsync">
+                Odśwież profil
+            </button>
+        }
+        else
+        {
+            <a href="/tickets/new" class="btn btn-primary">Dodaj zgłoszenie</a>
+            <a href="/" class="btn btn-outline-secondary ms-2">Moje konto</a>
+        }
+    }
+    else if (_uncertain)
+    {
+        <p>
+            Zaproszenie mogło zostać przyjęte. Odśwież profil, a następnie
+            sprawdź listę lokali w formularzu nowego zgłoszenia.
+        </p>
+        <button type="button" class="btn btn-primary me-2"
                 disabled="@_busy" @onclick="RefreshProfileAsync">
             Odśwież profil
         </button>
+        <a href="/tickets/new" class="btn btn-outline-primary">Sprawdź lokale</a>
+        <div class="mt-3">
+            <button type="button" class="btn btn-outline-secondary"
+                    disabled="@_busy" @onclick="ReturnToForm">
+                Wróć do wpisywania kodu po sprawdzeniu
+            </button>
+        </div>
     }
     else
     {
-        <a href="/tickets/new" class="btn btn-primary">Dodaj zgłoszenie</a>
-        <a href="/" class="btn btn-outline-secondary ms-2">Moje konto</a>
+        <p>
+            Wklej kod otrzymany od właściciela lub zarządcy. Zaproszenie musi być
+            wystawione na adres e-mail Twojego konta.
+        </p>
+
+        <EditForm Model="_form" OnValidSubmit="AcceptAsync"
+                  FormName="accept-resident-invitation">
+            <DataAnnotationsValidator />
+            <ValidationSummary />
+
+            <fieldset disabled="@_busy">
+                <div class="mb-3">
+                    <label for="invitation-token" class="form-label">Kod zaproszenia</label>
+                    <InputTextArea id="invitation-token" class="form-control"
+                                   rows="3" maxlength="200" autocomplete="off"
+                                   autocapitalize="none" spellcheck="false"
+                                   @bind-Value="_form.Token" />
+                </div>
+                <button type="submit" class="btn btn-primary">
+                    @(_busy ? "Przyjmowanie zaproszenia…" : "Przyjmij zaproszenie")
+                </button>
+                <button type="button" class="btn btn-outline-secondary ms-2" @onclick="ClearPending">
+                    Wyczyść oczekujący kod
+                </button>
+            </fieldset>
+        </EditForm>
     }
-}
-else if (_uncertain)
-{
-    <p>
-        Zaproszenie mogło zostać przyjęte. Odśwież profil, a następnie
-        sprawdź listę lokali w formularzu nowego zgłoszenia.
-    </p>
-    <button type="button" class="btn btn-primary me-2"
-            disabled="@_busy" @onclick="RefreshProfileAsync">
-        Odśwież profil
-    </button>
-    <a href="/tickets/new" class="btn btn-outline-primary">Sprawdź lokale</a>
-    <div class="mt-3">
-        <button type="button" class="btn btn-outline-secondary"
-                disabled="@_busy" @onclick="ReturnToForm">
-            Wróć do wpisywania kodu po sprawdzeniu
-        </button>
-    </div>
-}
-else
-{
-    <p>
-        Wklej kod otrzymany od właściciela lub zarządcy. Zaproszenie musi być
-        wystawione na adres e-mail Twojego konta.
-    </p>
 
-    <EditForm Model="_form" OnValidSubmit="AcceptAsync"
-              FormName="accept-resident-invitation">
-        <DataAnnotationsValidator />
-        <ValidationSummary />
+    <p class="mt-3"><a href="/">Wróć do mojego konta</a></p>
 
-        <fieldset disabled="@_busy">
-            <div class="mb-3">
-                <label for="invitation-token" class="form-label">Kod zaproszenia</label>
-                <InputTextArea id="invitation-token" class="form-control"
-                               rows="3" maxlength="200" autocomplete="off"
-                               autocapitalize="none" spellcheck="false"
-                               @bind-Value="_form.Token" />
-            </div>
-            <button type="submit" class="btn btn-primary">
-                @(_busy ? "Przyjmowanie zaproszenia…" : "Przyjmij zaproszenie")
-            </button>
-            <button type="button" class="btn btn-outline-secondary ms-2" @onclick="ClearPending">
-                Wyczyść oczekujący kod
-            </button>
-        </fieldset>
-    </EditForm>
-}
 
-<p class="mt-3"><a href="/">Wróć do mojego konta</a></p>
+</section>
 
 @code {
     private readonly AcceptResidentInvitationRequest _form = new();
@@ -129,7 +134,8 @@ else
             if (_disposed)
                 return;
 
-
+            // Od tego momentu nie wysyłamy ponownie POST, nawet gdy
+            // późniejsze pobranie profilu zakończy się błędem sieciowym.
             _accepted = result;
             Pending.Clear();
             _form.Token = string.Empty;

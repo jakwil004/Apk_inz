@@ -1,13 +1,13 @@
-﻿@page "/"
+﻿@using Usterki.Ui.Components
+@page "/"
 @attribute [Authorize]
 @inherits AdminPageBase
 @inject AdminPropertiesClient Properties
 
-<PageTitle>Organizacje - Usterki</PageTitle>
-<div class="heading">
-    <h1>Moje organizacje</h1>
-    <button type="button" class="secondary" disabled="@Busy" @onclick="RefreshAsync">Odśwież</button>
-</div>
+<PageTitle>Organizacje — Usterki</PageTitle>
+<UiPageHeader Title="Moje organizacje" Eyebrow="Panel zarządzania" Description="Wybierz organizację, aby przejść do budynków, zgłoszeń i zespołu.">
+    <Actions><button type="button" class="secondary" disabled="@Busy" @onclick="RefreshAsync">Odśwież profil</button></Actions>
+</UiPageHeader>
 <OperationMessages Error="@Error" Message="@Message" Uncertain="WriteUncertain"
                    Checked="CheckedAfterUncertain" Busy="Busy" OnAllowWrite="AllowWriteAfterChecking" />
 @if (_created is not null)
@@ -30,7 +30,7 @@
         .Where(item => item.Role is "Owner" or "Manager").ToArray();
     @if (organizations.Length == 0)
     {
-        <p>Nie masz jeszcze organizacji, którą możesz zarządzać. Możesz utworzyć własną.</p>
+        <UiEmptyState Icon="home" Title="Zacznij od swojej organizacji" Description="Utwórz ją w formularzu poniżej lub poproś właściciela o dodanie Cię jako zarządcy." />
     }
     else
     {
@@ -39,8 +39,11 @@
             {
                 <article class="card">
                     <h2><a href="@($"/organizations/{organization.OrganizationId:D}")">@organization.OrganizationName</a></h2>
-                    <p class="muted">@(organization.Role == "Owner" ? "Właściciel" : "Zarządca")</p>
-                    <a class="button" href="@($"/organizations/{organization.OrganizationId:D}")">Budynki i lokale</a>
+                    <p class="u-organization-meta">Twoja rola: @(organization.Role == "Owner" ? "Właściciel" : "Zarządca")</p>
+                    <div class="actions">
+                        <a class="button" href="@($"/organizations/{organization.OrganizationId:D}/tickets")">Zgłoszenia <UiIcon Name="arrow" /></a>
+                        <a class="button secondary" href="@($"/organizations/{organization.OrganizationId:D}")">Budynki i lokale</a>
+                    </div>
                 </article>
             }
         </div>

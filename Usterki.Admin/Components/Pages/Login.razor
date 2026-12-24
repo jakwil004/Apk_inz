@@ -1,8 +1,8 @@
 ﻿@page "/login"
 @inherits AdminPageBase
 
-<PageTitle>Logowanie - Usterki</PageTitle>
-<section class="card narrow">
+<PageTitle>Logowanie — Usterki</PageTitle>
+<section class="card u-form-card">
     <h1>Panel zarządzania</h1>
     <p>Zaloguj się kontem właściciela lub zarządcy. Istniejące konto może też utworzyć nową organizację.</p>
     <OperationMessages Error="@Error" />
@@ -41,7 +41,8 @@
         {
             await Session.LoginAsync(new LoginRequest
             {
-                Email = _form.Email.Trim(), Password = _form.Password
+                Email = _form.Email.Trim(),
+                Password = _form.Password
             }, token);
             if (!Disposed)
                 Navigation.NavigateTo("/", replace: true);

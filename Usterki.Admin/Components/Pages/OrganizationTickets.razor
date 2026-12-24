@@ -1,4 +1,5 @@
-﻿@page "/organizations/{OrganizationId:guid}/tickets"
+﻿@using Usterki.Ui.Components
+@page "/organizations/{OrganizationId:guid}/tickets"
 @attribute [Authorize]
 @inherits AdminPageBase
 @inject AdminTicketsClient Tickets
@@ -7,11 +8,9 @@
 
 <PageTitle>Zgłoszenia — Usterki</PageTitle>
 <p><a href="@($"/organizations/{OrganizationId:D}")">Budynki organizacji</a></p>
-<div class="heading">
-    <h1>Zgłoszenia</h1>
-    <button type="button" class="secondary" disabled="@Busy" @onclick="ReloadAsync">Odśwież listę</button>
-</div>
-<p>@(ManagedOrganization(OrganizationId)?.OrganizationName)</p>
+<UiPageHeader Title="Zgłoszenia" Eyebrow="Organizacja" Description="@(ManagedOrganization(OrganizationId)?.OrganizationName)">
+    <Actions><button type="button" class="secondary" disabled="@Busy" @onclick="ReloadAsync">Odśwież listę</button></Actions>
+</UiPageHeader>
 <OperationMessages Error="@Error" Message="@Message" />
 
 @if (!Unavailable && ManagedOrganization(OrganizationId) is not null)
@@ -96,7 +95,7 @@
 
         @if (_data.Items.Count == 0)
         {
-            <p>Brak zgłoszeń spełniających wybrane kryteria.</p>
+            <UiEmptyState Title="Brak pasujących zgłoszeń" Description="Zmień lub wyczyść filtry, aby zobaczyć pozostałe zgłoszenia." />
         }
         else
         {
@@ -114,7 +113,7 @@
                                         <div class="muted">Bez serwisanta</div>
                                     }
                                 </td>
-                                <td>@TicketLabels.Status(ticket.Status)</td>
+                                <td><UiStatusBadge Status="@ticket.Status" /></td>
                                 <td>@TicketLabels.Category(ticket.Category)</td>
                                 <td><a href="@($"/organizations/{OrganizationId:D}/buildings/{ticket.BuildingId:D}/units/{ticket.UnitId:D}")">@ticket.UnitNumber</a></td>
                                 <td><UtcTime Value="ticket.CreatedAtUtc" /></td>

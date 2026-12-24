@@ -1,27 +1,44 @@
-﻿<div class="top-row ps-3 navbar navbar-dark">
-    <div class="container-fluid">
-        <a class="navbar-brand" href="">Usterki.Mobile</a>
-    </div>
-</div>
+﻿@using Usterki.Contracts.Auth
+@using Usterki.Ui.Components
 
-<input type="checkbox" title="Navigation menu" class="navbar-toggler" />
+@foreach (var link in Links())
+{
+    <a class="u-nav-link @(IsActive(link.Path) ? "active" : null)"
+       href="@link.Path" aria-current="@(IsActive(link.Path) ? "page" : null)">
+        <UiIcon Name="@link.Icon" /><span>@link.Label</span>
+    </a>
+}
 
-<div class="nav-scrollable" onclick="document.querySelector('.navbar-toggler').click()">
-    <nav class="nav flex-column">
-        <div class="nav-item px-3">
-            <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
-                <span class="bi bi-house-door-fill-nav-menu" aria-hidden="true"></span> Home
-            </NavLink>
-        </div>
-        <div class="nav-item px-3">
-            <NavLink class="nav-link" href="counter">
-                <span class="bi bi-plus-square-fill-nav-menu" aria-hidden="true"></span> Counter
-            </NavLink>
-        </div>
-        <div class="nav-item px-3">
-            <NavLink class="nav-link" href="weather">
-                <span class="bi bi-list-nested-nav-menu" aria-hidden="true"></span> Weather
-            </NavLink>
-        </div>
-    </nav>
-</div>
+@code {
+    [Parameter] public CurrentUserResponse? User { get; set; }
+    [Parameter] public string Path { get; set; } = "/";
+    [Parameter] public bool BottomBar { get; set; }
+
+    private IEnumerable<(string Path, string Label, string Icon)> Links()
+    {
+        if (User is null)
+        {
+            yield return ("/login", "Zaloguj się", "user");
+            yield return ("/register", "Utwórz konto", "plus");
+            yield break;
+        }
+        if (User.Organizations.Any(x => x.Role == "Resident"))
+        {
+            yield return ("/tickets", "Zgłoszenia", "tickets");
+            yield return ("/tickets/new", "Nowe zgłoszenie", "plus");
+        }
+        if (User.Organizations.Any(x => x.Role == "Technician"))
+            yield return ("/assigned-tickets", "Przydzielone", "tickets");
+        yield return ("/notifications", "Powiadomienia", "bell");
+        if (!BottomBar)
+            yield return ("/invitations/accept", "Przyjmij zaproszenie", "mail");
+        yield return ("/", "Moje konto", "user");
+    }
+
+    private bool IsActive(string target)
+    {
+        if (target == "/") return Path == "/";
+        if (target == "/tickets" && Path == "/tickets/new") return false;
+        return Path == target || Path.StartsWith(target + "/", StringComparison.OrdinalIgnoreCase);
+    }
+}

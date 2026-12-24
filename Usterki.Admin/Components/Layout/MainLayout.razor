@@ -1,54 +1,102 @@
 ﻿@inherits LayoutComponentBase
+@implements IDisposable
+@using Usterki.Client
+@using Usterki.Contracts.Auth
+@using Usterki.Ui.Components
 @inject AuthSession Session
 @inject NavigationManager Navigation
 
-<header class="topbar">
-    <a class="brand" href="/">Usterki <small>Panel zarządzania</small></a>
-    <AuthorizeView>
-        <Authorized>
-            <div class="account">
-                <span>@Session.User?.FirstName @Session.User?.LastName</span>
-                <button type="button" class="secondary" disabled="@_loggingOut"
-                        @onclick="LogoutAsync">
-                    Wyloguj
-                </button>
-            </div>
-        </Authorized>
-        <NotAuthorized>
-            <a href="/login">Zaloguj się</a>
-        </NotAuthorized>
-    </AuthorizeView>
-</header>
-<main class="container">
-    <ErrorBoundary>
-        <ChildContent>@Body</ChildContent>
-        <ErrorContent>
-            <h1>Nie udało się wyświetlić strony</h1>
-            <p>Odśwież stronę i zaloguj się ponownie.</p>
-        </ErrorContent>
-    </ErrorBoundary>
-</main>
-<div id="blazor-error-ui">
-    Wystąpił błąd połączenia. <a href="">Odśwież stronę</a>.
-</div>
+<UiShell Area="Panel zarządzania">
+    <Context>
+        @if (Session.User is not null)
+        {
+            <label>Organizacja
+                <select value="@(_organizationId?.ToString("D") ?? string.Empty)" @onchange="ChangeOrganization">
+                    <option value="">Wybierz organizację</option>
+                    @foreach (var organization in Organizations)
+                    {
+                        <option value="@organization.OrganizationId.ToString("D")">@organization.OrganizationName</option>
+                    }
+                </select>
+            </label>
+        }
+        else { <p>Zarządzaj zgłoszeniami, lokalami i zespołem.</p> }
+    </Context>
+    <Navigation><AdminNavMenu SignedIn="@(Session.User is not null)" OrganizationId="_organizationId" Path="@_path" /></Navigation>
+    <Account>
+        @if (Session.User is { } user)
+        {
+            <div class="u-profile"><span class="u-avatar" aria-hidden="true"><UiIcon Name="user" /></span><div><strong>@user.FirstName @user.LastName</strong><small>@user.Email</small></div></div>
+            <button type="button" class="u-account-button" disabled="@_loggingOut" @onclick="LogoutAsync"><UiIcon Name="logout" />@(_loggingOut ? "Wylogowywanie…" : "Wyloguj")</button>
+        }
+    </Account>
+    <Toolbar>
+        @if (_organizationId is Guid id)
+        {
+            <span class="u-toolbar-caption">@Organizations.FirstOrDefault(x => x.OrganizationId == id)?.OrganizationName</span>
+        }
+    </Toolbar>
+    <ChildContent>
+        @if (_error is not null) { <div class="alert error" role="alert">@_error</div> }
+        <ErrorBoundary @key="Navigation.Uri">
+            <ChildContent>@Body</ChildContent>
+            <ErrorContent>
+                <UiEmptyState Title="Nie udało się wyświetlić strony" Description="Odśwież stronę, aby spróbować ponownie.">
+                    <a class="button" href="@Navigation.Uri" data-enhance-nav="false">Odśwież stronę</a>
+                </UiEmptyState>
+            </ErrorContent>
+        </ErrorBoundary>
+    </ChildContent>
+</UiShell>
+<div id="blazor-error-ui" data-nosnippet>Wystąpił błąd połączenia. <a href="" class="reload">Odśwież stronę</a>.</div>
 
 @code {
-    private bool _loggingOut;
+    private bool _loggingOut, _disposed;
+    private string? _error;
+    private string _path = "/";
+    private Guid? _organizationId;
+    private IEnumerable<OrganizationMembershipResponse> Organizations => Session.User?.Organizations.Where(x => x.Role is "Owner" or "Manager") ?? [];
 
+    protected override void OnInitialized()
+    {
+        UpdateContext();
+        Session.Changed += SessionChanged;
+        Navigation.LocationChanged += LocationChanged;
+    }
+    private void UpdateContext()
+    {
+        _path = new Uri(Navigation.Uri).AbsolutePath.TrimEnd('/');
+        if (_path.Length == 0) _path = "/";
+        var parts = _path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        _organizationId = parts.Length >= 2 && parts[0].Equals("organizations", StringComparison.OrdinalIgnoreCase)
+            && Guid.TryParse(parts[1], out var id) && Organizations.Any(x => x.OrganizationId == id) ? id : null;
+    }
+    private void ChangeOrganization(ChangeEventArgs args)
+    {
+        if (Guid.TryParse(args.Value?.ToString(), out var id) && Organizations.Any(x => x.OrganizationId == id))
+            Navigation.NavigateTo($"/organizations/{id:D}");
+        else if (string.IsNullOrEmpty(args.Value?.ToString())) Navigation.NavigateTo("/");
+    }
+    private void SessionChanged()
+    {
+        if (!_disposed) _ = InvokeAsync(() => { UpdateContext(); StateHasChanged(); });
+    }
+    private void LocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs args)
+    {
+        if (!_disposed) _ = InvokeAsync(() => { UpdateContext(); _error = null; StateHasChanged(); });
+    }
     private async Task LogoutAsync()
     {
-        if (_loggingOut)
-            return;
-
-        _loggingOut = true;
-        try
-        {
-            await Session.LogoutAsync();
-        }
-        finally
-        {
-            Navigation.NavigateTo("/login", replace: true);
-            _loggingOut = false;
-        }
+        if (_loggingOut) return;
+        _loggingOut = true; _error = null;
+        try { await Session.LogoutAsync(); if (!_disposed) Navigation.NavigateTo("/login", replace: true); }
+        catch (Exception) { if (!_disposed) _error = "Nie udało się zakończyć wylogowania. Spróbuj ponownie."; }
+        finally { if (!_disposed) _loggingOut = false; }
+    }
+    public void Dispose()
+    {
+        _disposed = true;
+        Session.Changed -= SessionChanged;
+        Navigation.LocationChanged -= LocationChanged;
     }
 }

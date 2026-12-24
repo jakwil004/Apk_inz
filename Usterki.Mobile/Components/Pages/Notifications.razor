@@ -1,4 +1,5 @@
-﻿@page "/notifications"
+﻿@using Usterki.Ui.Components
+@page "/notifications"
 @attribute [Microsoft.AspNetCore.Authorization.Authorize]
 @implements IDisposable
 @using Usterki.Client
@@ -9,44 +10,54 @@
 @inject Usterki.Mobile.Services.MobilePushCoordinator Push
 @inject NavigationManager Navigation
 
-<h1>Powiadomienia</h1>
-<p>Nieprzeczytane: @_unread</p>
-@if (_error is not null)
-{
-    <p class="alert alert-danger" role="alert">@_error</p>
-}
+<PageTitle>Powiadomienia — Usterki</PageTitle>
+<UiPageHeader Title="Powiadomienia" Eyebrow="Twoje zgłoszenia" Description="Zmiany statusów, komentarze i informacje o przydziale.">
+    <Actions><button type="button" class="secondary" disabled="@_busy" @onclick="ReloadAsync">Odśwież</button></Actions>
+</UiPageHeader>
+@if (_error is not null) { <p class="alert alert-danger" role="alert">@_error</p> }
+<section class="u-card">
+    <div class="heading"><h2>Wiadomości</h2><span class="u-count">Nieprzeczytane: @_unread</span></div>
+    <label class="ticket-checkbox"><input type="checkbox" @bind="_unreadOnly" @bind:after="ReloadAsync" disabled="@_busy" /> Tylko nieprzeczytane</label>
+    @if (_busy) { <p role="status">Ładowanie…</p> }
+    @if (_page is not null)
+    {
+        @if (_page.Items.Count == 0)
+        {
+            <UiEmptyState Icon="bell" Title="Nie ma nowych wiadomości" Description="Powiadomienia dotyczące dostępnych zgłoszeń pojawią się tutaj." />
+        }
+        else
+        {
+            <ul class="u-notifications">
+            @foreach (var item in _page.Items)
+            {
+                <li class="@(item.ReadAtUtc is null ? "is-unread" : null)" @key="item.Id">
+                    <UiIcon Name="bell" />
+                    <div><a href="@($"/notifications/open/{item.Id:D}")">@item.Message</a>
+                        <small>@item.CreatedAtUtc.ToLocalTime().ToString("g") · @(item.ReadAtUtc is null ? "Nieprzeczytane" : "Przeczytane")</small>
+                    </div>
+                </li>
+            }
+            </ul>
+        }
+        <nav class="pager" aria-label="Strony powiadomień">
+            <button type="button" class="secondary" disabled="@(_busy || _number <= 1)" @onclick="PreviousAsync">Poprzednia</button>
+            <span>Strona @_number</span>
+            <button type="button" class="secondary" disabled="@(_busy || (long)_number * 20 >= _page.TotalCount)" @onclick="NextAsync">Następna</button>
+        </nav>
+    }
+</section>
 @if (Push.Supported)
 {
-    <button class="btn btn-outline-primary me-2" disabled="@_busy" @onclick="EnableAsync">Włącz / ponów rejestrację push</button>
-    <button class="btn btn-outline-secondary" disabled="@_busy" @onclick="DisableAsync">Wyłącz push</button>
-    <p role="status">@Push.Notice</p>
+    <section class="u-card">
+        <h2>Powiadomienia na telefonie</h2>
+        <p class="muted">Możesz otrzymywać informacje także poza aplikacją. Ich wyłączenie nie usuwa wiadomości z tej listy.</p>
+        <div class="actions">
+            <button type="button" disabled="@_busy" @onclick="EnableAsync">@(Push.Enabled ? "Ponów włączenie" : "Włącz powiadomienia")</button>
+            <button type="button" class="secondary" disabled="@_busy" @onclick="DisableAsync">Wyłącz</button>
+        </div>
+        @if (Push.Notice is not null) { <p class="u-notice" role="status">@Push.Notice</p> }
+    </section>
 }
-<p>
-    <label><input type="checkbox" @bind="_unreadOnly" disabled="@_busy" /> Tylko nieprzeczytane</label>
-    <button class="btn btn-primary ms-2" disabled="@_busy" @onclick="ReloadAsync">Odśwież</button>
-</p>
-@if (_page is not null)
-{
-    @if (_page.Items.Count == 0)
-    {
-        <p>Brak powiadomień.</p>
-    }
-    <ul class="list-group">
-        @foreach (var item in _page.Items)
-        {
-            <li class="list-group-item" @key="item.Id">
-                <a href="@($"/notifications/open/{item.Id:D}")">@item.Message</a>
-                <div>@item.CreatedAtUtc.ToLocalTime().ToString("g") · @(item.ReadAtUtc is null ? "Nieprzeczytane" : "Przeczytane")</div>
-            </li>
-        }
-    </ul>
-    <p class="mt-3">
-        <button disabled="@(_busy || _number <= 1)" @onclick="PreviousAsync">Poprzednia</button>
-        Strona @_number
-        <button disabled="@(_busy || (long)_number * 20 >= _page.TotalCount)" @onclick="NextAsync">Następna</button>
-    </p>
-}
-<a href="/">Moje konto</a>
 
 @code {
     private readonly CancellationTokenSource _stop = new();
@@ -84,6 +95,7 @@
     {
         _busy = true;
         try { await Push.DisableAsync(); }
+        catch (Exception) { _error = "Nie udało się wyłączyć powiadomień. Spróbuj ponownie."; }
         finally { _busy = false; }
     }
     public void Dispose() { _disposed = true; _stop.Cancel(); _stop.Dispose(); }

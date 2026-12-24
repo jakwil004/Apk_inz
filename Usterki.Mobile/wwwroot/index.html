@@ -1,30 +1,25 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="pl">
 <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <title>Usterki.Mobile</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#006c63" />
+    <title>Usterki</title>
     <base href="/" />
     <link rel="stylesheet" href="lib/bootstrap/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="app.css" />
     <link rel="stylesheet" href="Usterki.Mobile.styles.css" />
-    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="_content/Usterki.Ui/usterki-ui.css" />
+    <link rel="icon" href="data:," />
 </head>
-
 <body>
-
     <div class="status-bar-safe-area"></div>
-
-    <div id="app">Loading...</div>
-
+    <div id="app"><p class="u-loading" role="status">Uruchamianie aplikacji Usterki…</p></div>
     <div id="blazor-error-ui" data-nosnippet>
-        An unhandled error has occurred.
-        <a href="." class="reload">Reload</a>
-        <span class="dismiss">🗙</span>
+        Nie udało się wyświetlić aplikacji.
+        <a href="." class="reload">Uruchom widok ponownie</a>
+        <button type="button" class="dismiss" aria-label="Zamknij komunikat">×</button>
     </div>
-
     <script src="_framework/blazor.webview.js" autostart="false"></script>
-
 </body>
-
 </html>

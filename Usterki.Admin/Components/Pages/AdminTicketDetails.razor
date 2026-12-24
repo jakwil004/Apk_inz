@@ -1,11 +1,12 @@
-﻿@page "/organizations/{OrganizationId:guid}/tickets/{TicketId:guid}"
+﻿@using Usterki.Ui.Components
+@page "/organizations/{OrganizationId:guid}/tickets/{TicketId:guid}"
 @attribute [Authorize]
 @inherits AdminPageBase
 @inject AdminTicketsClient Tickets
 @inject AdminPropertiesClient Properties
 @inject IJSRuntime JS
 
-<PageTitle>Szczegóły zgłoszenia - Usterki</PageTitle>
+<PageTitle>Szczegóły zgłoszenia — Usterki</PageTitle>
 <p><a href="@($"/organizations/{OrganizationId:D}/tickets")">Lista zgłoszeń</a></p>
 <div class="heading">
     <h1>@(_ticket?.Title ?? "Szczegóły zgłoszenia")</h1>
@@ -22,7 +23,7 @@
 {
     <section class="card">
         <h2>Informacje o usterce</h2>
-        <p><strong>@TicketLabels.Status(ticket.Status)</strong> · @TicketLabels.Category(ticket.Category)</p>
+        <p><UiStatusBadge Status="@ticket.Status" /> · @TicketLabels.Category(ticket.Category)</p>
         <p>@_building.Name · @_building.Street @_building.BuildingNumber, @_building.PostalCode @_building.City</p>
         <p><a href="@($"/organizations/{OrganizationId:D}/buildings/{ticket.BuildingId:D}/units/{ticket.UnitId:D}")">Lokal @ticket.UnitNumber</a></p>
         <p><strong>Miejsce usterki:</strong> @ticket.LocationDetails</p>

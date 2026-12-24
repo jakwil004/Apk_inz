@@ -1,0 +1,74 @@
+﻿@implements IDisposable
+@inject NavigationManager NavigationManager
+
+<div class="u-app @(Mobile ? "u-app--mobile" : "u-app--admin") @(BottomNavigation is not null ? "u-app--with-tabs" : "")">
+    <a class="u-skip-link" href="#usterki-main">Przejdź do treści</a>
+    <aside class="u-sidebar" aria-label="Menu aplikacji">
+        <a class="u-brand" href="/"><span class="u-brand-mark"><UiIcon /></span><span>Usterki<small>@Area</small></span></a>
+        @if (Context is not null)
+        {
+            <div class="u-sidebar-context">@Context</div>
+        }
+        <nav class="u-navigation" aria-label="Główna nawigacja">@Navigation</nav>
+        <div class="u-sidebar-footer">@Account</div>
+    </aside>
+    <div class="u-workspace">
+        <header class="u-topbar">
+            <a class="u-brand u-brand--compact" href="/"><span class="u-brand-mark"><UiIcon /></span><span>Usterki</span></a>
+            <span class="u-topbar-area">@Area</span>
+            <div class="u-topbar-actions">
+                @Toolbar
+                <button type="button" class="u-menu-toggle" aria-label="@(_menuOpen ? "Zamknij menu" : "Otwórz menu")"
+                        aria-expanded="@(_menuOpen ? "true" : "false")" aria-controls="usterki-compact-menu"
+                        @ref="_toggle" @onclick="ToggleMenu">
+                    <UiIcon Name="@(_menuOpen ? "close" : "menu")" />
+                </button>
+            </div>
+        </header>
+        @if (_menuOpen)
+        {
+            <div class="u-compact-menu" id="usterki-compact-menu" @onkeydown="MenuKeyDown">
+                @if (Context is not null)
+                {
+                    <div class="u-sidebar-context">@Context</div>
+                }
+                <nav class="u-navigation" aria-label="Menu">@Navigation</nav>
+                <div class="u-sidebar-footer">@Account</div>
+            </div>
+        }
+        <main class="u-content" id="usterki-main" tabindex="-1">
+            @ChildContent
+        </main>
+    </div>
+    @if (BottomNavigation is not null)
+    {
+        <nav class="u-bottom-navigation" aria-label="Dolna nawigacja">@BottomNavigation</nav>
+    }
+</div>
+
+@code {
+    [Parameter] public bool Mobile { get; set; }
+    [Parameter] public string Area { get; set; } = "Panel zarządzania";
+    [Parameter] public RenderFragment? Context { get; set; }
+    [Parameter] public RenderFragment? Navigation { get; set; }
+    [Parameter] public RenderFragment? Account { get; set; }
+    [Parameter] public RenderFragment? Toolbar { get; set; }
+    [Parameter] public RenderFragment? BottomNavigation { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    private bool _menuOpen, _disposed;
+    private ElementReference _toggle;
+
+    protected override void OnInitialized() => NavigationManager.LocationChanged += LocationChanged;
+    private void ToggleMenu() => _menuOpen = !_menuOpen;
+    private void LocationChanged(object? sender, LocationChangedEventArgs args)
+    {
+        if (!_disposed) _ = InvokeAsync(() => { _menuOpen = false; StateHasChanged(); });
+    }
+    private async Task MenuKeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key != "Escape") return;
+        _menuOpen = false;
+        await _toggle.FocusAsync();
+    }
+    public void Dispose() { _disposed = true; NavigationManager.LocationChanged -= LocationChanged; }
+}

@@ -1,0 +1,23 @@
+﻿<span class="u-status u-status--@Tone">@Label</span>
+
+@code {
+    [Parameter, EditorRequired] public string Status { get; set; } = string.Empty;
+    private string Tone => Status switch
+    {
+        "New" => "new",
+        "InProgress" => "progress",
+        "Resolved" => "resolved",
+        "Closed" => "closed",
+        "Rejected" => "rejected",
+        _ => "neutral"
+    };
+    private string Label => Status switch
+    {
+        "New" => "Nowe",
+        "InProgress" => "W realizacji",
+        "Resolved" => "Rozwiązane",
+        "Closed" => "Zamknięte",
+        "Rejected" => "Odrzucone",
+        _ => Status
+    };
+}

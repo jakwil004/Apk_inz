@@ -1,17 +1,75 @@
 ﻿@inherits LayoutComponentBase
+@implements IDisposable
+@using Usterki.Client
+@using Usterki.Mobile.Services
+@using Usterki.Mobile.Components.Shared
+@using Usterki.Ui.Components
+@inject AuthSession Session
+@inject MobilePushCoordinator Push
+@inject NavigationManager Navigation
 
-<div class="container py-4" style="max-width: 720px;">
-    <header class="mb-4 border-bottom pb-3">
-        <strong class="fs-4">Usterki</strong>
-    </header>
-
-    <main>
+<UiShell Mobile="true" Area="Aplikacja mieszkańca i serwisanta" BottomNavigation="BottomTabs">
+    <Navigation><NavMenu User="Session.User" Path="@_path" /></Navigation>
+    <Account>
+        @if (Session.User is { } user)
+        {
+            <div class="u-profile">
+                <span class="u-avatar" aria-hidden="true"><UiIcon Name="user" /></span>
+                <div><strong>@user.FirstName @user.LastName</strong><small>@user.Email</small></div>
+            </div>
+            <button type="button" class="u-account-button" disabled="@_loggingOut" @onclick="LogoutAsync">
+                <UiIcon Name="logout" />@(_loggingOut ? "Wylogowywanie…" : "Wyloguj")
+            </button>
+        }
+    </Account>
+    <ChildContent>
+        <MobileDeliveryBridge />
+        @if (_error is not null) { <div class="alert alert-danger" role="alert">@_error</div> }
         @Body
-    </main>
-</div>
+    </ChildContent>
+</UiShell>
 
-<div id="blazor-error-ui">
-    Wystąpił nieoczekiwany błąd.
-    <a href="" class="reload">Uruchom ponownie widok</a>
-    <a class="dismiss">×</a>
-</div>
+@code {
+    private string _path = "/";
+    private bool _loggingOut, _disposed;
+    private string? _error;
+    private RenderFragment? BottomTabs => Session.User is null ? null : builder =>
+    {
+        builder.OpenComponent<NavMenu>(0);
+        builder.AddAttribute(1, nameof(NavMenu.User), Session.User);
+        builder.AddAttribute(2, nameof(NavMenu.Path), _path);
+        builder.AddAttribute(3, nameof(NavMenu.BottomBar), true);
+        builder.CloseComponent();
+    };
+
+    protected override void OnInitialized()
+    {
+        UpdatePath();
+        Session.Changed += SessionChanged;
+        Navigation.LocationChanged += LocationChanged;
+    }
+    private void UpdatePath() => _path = new Uri(Navigation.Uri).AbsolutePath.TrimEnd('/') is { Length: > 0 } path ? path : "/";
+    private void SessionChanged() { if (!_disposed) _ = InvokeAsync(StateHasChanged); }
+    private void LocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs args)
+    {
+        if (!_disposed) _ = InvokeAsync(() => { UpdatePath(); _error = null; StateHasChanged(); });
+    }
+    private async Task LogoutAsync()
+    {
+        if (_loggingOut) return;
+        _loggingOut = true; _error = null;
+        try
+        {
+            await Push.LogoutAsync();
+            if (!_disposed) Navigation.NavigateTo("/login", replace: true);
+        }
+        catch (Exception) { if (!_disposed) _error = "Nie udało się zakończyć wylogowania. Spróbuj ponownie."; }
+        finally { if (!_disposed) _loggingOut = false; }
+    }
+    public void Dispose()
+    {
+        _disposed = true;
+        Session.Changed -= SessionChanged;
+        Navigation.LocationChanged -= LocationChanged;
+    }
+}

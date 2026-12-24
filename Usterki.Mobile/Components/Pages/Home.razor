@@ -1,130 +1,69 @@
 ﻿@page "/"
-@attribute [Authorize]
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@using Usterki.Client
+@using Usterki.Ui.Components
 @inject AuthSession Session
 @inject NavigationManager Navigation
 
-<h1>Moje konto</h1>
-
-@if (_error is not null)
-{
-    <div class="alert alert-danger" role="alert">@_error</div>
-}
-
+<PageTitle>Moje konto — Usterki</PageTitle>
+<UiPageHeader Title="Moje konto" Eyebrow="Usterki" Description="Twoje organizacje i najważniejsze sprawy w jednym miejscu.">
+    <Actions><button type="button" class="secondary" disabled="@_busy" @onclick="RefreshAsync">@(_busy ? "Odświeżanie…" : "Odśwież profil")</button></Actions>
+</UiPageHeader>
+@if (_error is not null) { <div class="alert alert-danger" role="alert">@_error</div> }
 @if (Session.User is { } user)
 {
-    <p class="mb-1">
-        <strong>@user.FirstName @user.LastName</strong>
-    </p>
-    <p class="text-muted">@user.Email</p>
-
-    <h2 class="h5 mt-4">Organizacje</h2>
-
-
-    @if (user.Organizations.Count == 0)
-    {
-        <p>Nie masz jeszcze przypisanej organizacji.</p>
-    }
-    else
-    {
-        <ul class="list-group mb-4">
-            @foreach (var organization in user.Organizations)
-            {
-                <li class="list-group-item">
-                    <strong>@organization.OrganizationName</strong>
-                    <div>@RoleName(organization.Role)</div>
-                </li>
-            }
-        </ul>
-    }
-
-    @if (user.Organizations.Any(
-    organization => organization.Role == "Technician"))
-    {
-        <div class="my-3">
-            <a href="/assigned-tickets"
-               class="btn btn-primary">
-                Przydzielone zgłoszenia
-            </a>
-        </div>
-    }
-
-    <div class="my-3">
-        <a href="/tickets" class="btn btn-primary">
-            Moje zgłoszenia
-        </a>
+    <section class="u-card">
+        <p class="u-eyebrow">Zalogowane konto</p>
+        <h2>@user.FirstName @user.LastName</h2>
+        <p class="muted">@user.Email</p>
+    </section>
+    <div class="u-card-grid">
+        @if (user.Organizations.Any(x => x.Role == "Resident"))
+        {
+            <article class="u-card"><a class="u-quick-link" href="/tickets"><UiIcon Name="tickets" /><span><strong>Moje zgłoszenia</strong><small>Sprawdź postęp napraw i odpowiedzi.</small></span></a></article>
+            <article class="u-card"><a class="u-quick-link" href="/tickets/new"><UiIcon Name="plus" /><span><strong>Zgłoś usterkę</strong><small>Opisz problem i dodaj zdjęcia.</small></span></a></article>
+        }
+        @if (user.Organizations.Any(x => x.Role == "Technician"))
+        {
+            <article class="u-card"><a class="u-quick-link" href="/assigned-tickets"><UiIcon Name="tickets" /><span><strong>Przydzielone zgłoszenia</strong><small>Otwórz zadania i zaktualizuj ich status.</small></span></a></article>
+        }
+        <article class="u-card"><a class="u-quick-link" href="/notifications"><UiIcon Name="bell" /><span><strong>Powiadomienia</strong><small>Przeczytaj informacje o zgłoszeniach.</small></span></a></article>
+        <article class="u-card"><a class="u-quick-link" href="/invitations/accept"><UiIcon Name="mail" /><span><strong>Masz zaproszenie?</strong><small>Dołącz do organizacji za pomocą kodu.</small></span></a></article>
     </div>
-
-    <div class="my-3">
-        <a href="/invitations/accept" class="btn btn-outline-primary">
-            Mam kod zaproszenia
-        </a>
-    </div>
-
-    <button class="btn btn-primary me-2"
-            disabled="@_busy"
-            @onclick="RefreshAsync">
-        Odśwież profil
-    </button>
-
-    <button class="btn btn-outline-danger"
-            disabled="@_busy"
-            @onclick="LogoutAsync">
-        Wyloguj
-    </button>
+    <section class="u-section">
+        <h2>Moje organizacje</h2>
+        @if (user.Organizations.Count == 0)
+        {
+            <UiEmptyState Icon="home" Title="Nie należysz jeszcze do organizacji" Description="Poproś zarządcę o zaproszenie na adres e-mail swojego konta.">
+                <a class="button" href="/invitations/accept">Przyjmij zaproszenie</a>
+            </UiEmptyState>
+        }
+        else
+        {
+            <ul class="list-group">
+                @foreach (var organization in user.Organizations)
+                {
+                    <li class="list-group-item" @key="organization.OrganizationId"><strong>@organization.OrganizationName</strong><div class="muted">@RoleName(organization.Role)</div></li>
+                }
+            </ul>
+        }
+    </section>
 }
 
 @code {
     private bool _busy;
     private string? _error;
-
     private async Task RefreshAsync()
     {
-        _busy = true;
-        _error = null;
-
-        try
-        {
-            await Session.RefreshProfileAsync();
-        }
-        catch (Exception exception)
-        {
-            _error = UiErrors.Describe(exception);
-        }
-        finally
-        {
-            _busy = false;
-        }
+        if (_busy) return;
+        _busy = true; _error = null;
+        try { await Session.RefreshProfileAsync(); }
+        catch (SessionExpiredException) { Navigation.NavigateTo("/login", replace: true); }
+        catch (Exception) { _error = "Nie udało się odświeżyć profilu. Sprawdź połączenie i spróbuj ponownie."; }
+        finally { _busy = false; }
     }
-
-    private async Task LogoutAsync()
+    private static string RoleName(string role) => role switch
     {
-        _busy = true;
-        _error = null;
-
-        try
-        {
-            await Session.LogoutAsync();
-            Navigation.NavigateTo("/login", replace: true);
-        }
-        catch (Exception exception)
-        {
-            _error = UiErrors.Describe(exception);
-        }
-        finally
-        {
-            _busy = false;
-        }
-    }
-
-    private static string RoleName(string role)
-    {
-        return role switch
-        {
-            "Owner" => "Właściciel",
-            "Manager" => "Zarządca",
-            "Resident" => "Mieszkaniec",
-            "Technician" => "Serwisant",
-            _ => role
-        };
-    }
+        "Owner" => "Właściciel", "Manager" => "Zarządca", "Resident" => "Mieszkaniec", "Technician" => "Serwisant", _ => role
+    };
 }
