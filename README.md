@@ -56,8 +56,8 @@ Zadania do realizacji:
 - [x] Powiadomienia push.
 - [x] Eksport zgłoszeń do CSV i PDF.
 - [x] Rozszerzenie testów bezpieczeństwa i testów klientów.
-- [ ] Poprawa grafiki i UX aplikacji mobilnej i panelu administracyjnego.
-- [ ] Dokumentacja wdrożenia.
+- [x] Poprawa grafiki i UX aplikacji mobilnej i panelu administracyjnego.
+- [x] Dokumentacja wdrożenia.
 
 ## Technologie
 
